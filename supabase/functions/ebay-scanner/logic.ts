@@ -104,6 +104,11 @@ export function requiredProfit(allIn: number): number {
   for (const [lo, hi, need] of PROFIT_TIERS) if (lo <= allIn && allIn < hi) return need;
   return 100;
 }
+export function includedFee(shown: number): number {
+  let p = Math.max(shown, 0);
+  for (let i = 0; i < 4; i++) p = shown - buyerFee(p);
+  return r2(shown - p);
+}
 export function buyerFee(price: number): number {
   const p = Math.max(price, 0);
   return r2(0.10 + 0.07 * Math.min(p, 20) + 0.04 * Math.max(0, Math.min(p, 300) - 20) + 0.02 * Math.max(0, Math.min(p, 4000) - 300));
@@ -162,8 +167,8 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
   const shipOpts = item.shippingOptions ?? [];
   const shipKnown = !!(shipOpts.length && "shippingCost" in shipOpts[0]);
   const ship = shipKnown ? Number(shipOpts[0].shippingCost.value ?? 0) || 0 : 0;
-  const fee = buyerFee(price);
-  const allIn = r2(price + ship + fee);
+  const fee = includedFee(price);           // already inside the shown price (1 Dec fix: no longer added twice)
+  const allIn = r2(price + ship);
 
   const bestTarget = Math.max(...cat.models.map((m: Any) => catTarget(C, cat, m)));
   let gate = bestTarget * (1 + offerZone(C, cat));
@@ -275,7 +280,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     }
   }
   if (details && details.seller?.sellerAccountType === "BUSINESS" && cand.fee) {
-    cand = { ...cand, all_in: r2(cand.all_in - cand.fee), fee: 0 };
+    cand = { ...cand, fee: 0 };
   }
   let lane: string = cand.lane;
   let model: Any = cat.models.find((m: Any) => m.name === cand.model) ?? null;
@@ -312,7 +317,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     const ot = offerTarget(C, cat, model) as number;
     const feeRate = cand.fee ? 1 : 0;
     const laneOffer = Math.trunc(ot - ship - feeRate * buyerFee(ot - ship));
-    suggestedOffer = laneOffer < cand.price ? laneOffer : null;
+    suggestedOffer = laneOffer < cand.price - (cand.fee || 0) ? laneOffer : null;
   } else {
     return null;
   }

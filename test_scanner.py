@@ -32,7 +32,7 @@ check("normalise 'WH-1000 XM 6'", "xm6" in s.norm("Sony WH-1000 XM 6"), True)
 check("steam deck target uses £100 rule", s.buy_target(530, 9), 402.7)   # B5: resale is net of eBay buyer fee (was 420)
 check("target never above £500", s.buy_target(985, 6), 500)
 
-r = run("quest3", item("Meta Quest 3 512GB with controllers", 235, fb=250), details())   # 25 Nov prices: 230 is now "too cheap to be true"
+r = run("quest3", item("Meta Quest 3 512GB with controllers", 245, fb=250), details())   # 25 Nov prices: 230 is now "too cheap to be true"
 check("quest 512 exact + big margin = HOT", (r["lane"], r["verdict"], r["rating"], r["variant"]), ("EXACT", "DEAL", "HOT", "Quest 3 · 512GB"))
 check("quest 3S rejected", run("quest3", item("Meta Quest 3S 128GB", 150), details()), None)
 check("quest 3 standalone not mistaken for 3S", s.triage(CATS["quest3"], item("Meta Quest 3 Standalone VR Headset", 150))["lane"], "EXACT")
@@ -61,7 +61,7 @@ check("sony xm5 too dear for xm5 target", run("sony", item("Sony WH-1000XM5", 95
 r = run("steamdeck", item("Valve Steam Deck 512GB handheld", 380), details({"Screen Type": "OLED"}))
 check("vague steam deck confirmed OLED = GEM", (r["lane"], r["variant"]), ("GEM", "Steam Deck OLED 512GB"))
 check("steam deck LCD rejected", run("steamdeck", item("Steam Deck LCD 512GB", 300), details()), None)
-r = run("steamdeck", item("Steam Deck OLED 512GB", 382, 5), details())
+r = run("steamdeck", item("Steam Deck OLED 512GB", 396, 5), details())
 check("steam deck £401 all-in needs £100", (r["required_profit"], r["profit"] >= 100), (100, True))
 
 check("wrong eBay category rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, cat_name="Mobile Phone Cases")), None)
@@ -178,7 +178,7 @@ check5("case for Switch 2 rejected", s.triage(CATS["switch2"], item("Hard case f
 r = run("osmo3", item("DJI Osmo Pocket 3 Creator Combo", 235, fb=200), details())
 check5("Osmo Pocket 3 Creator Combo priced as combo", r["variant"], "Osmo Pocket 3 Creator Combo")
 check5("filters for Osmo rejected", s.triage(CATS["osmo3"], item("ND filters for DJI Osmo Pocket 3", 25)), None)
-r = run("quest3", item("Meta Quest 3 512GB", 282, offer=True, fb=200), details())
+r = run("quest3", item("Meta Quest 3 512GB", 294, offer=True, fb=200), details())
 check5("12% offer zone catches a listing ~8% over target", r["verdict"], "OFFER")
 print(f"new categories: {sum(R5)}/{len(R5)} passed")
 
@@ -192,7 +192,7 @@ def check6(name, got, want):
 check6("buyer fee on £300 = £12.70", s.buyer_fee(300), 12.7)
 check6("buyer fee on £100 = £4.70", s.buyer_fee(100), 4.7)
 c = s.triage(CATS["ps5"], item("Sony PS5 Slim Disc Edition 1TB console boxed", 330, fb=40))
-check6("PS5 slim disc found, all-in includes buyer fee", (c["model"], c["all_in"]), ("PS5 Slim Disc", round(330 + s.buyer_fee(330), 2)))
+check6("PS5 slim disc found, all-in = shown price (fee already inside, 1 Dec fix)", (c["model"], c["all_in"], c["fee"]), ("PS5 Slim Disc", 330.0, s.included_fee(330)))
 check6("PS5 slim digital tagged correctly", s.triage(CATS["ps5"], item("PlayStation 5 Slim Digital Edition", 290, fb=40))["model"], "PS5 Slim Digital")
 check6("PS5 Pro rejected", s.triage(CATS["ps5"], item("PS5 Pro 2TB console", 300, fb=40)), None)
 check6("PS5 controller only rejected", s.triage(CATS["ps5"], item("PS5 DualSense controller only", 40)), None)
@@ -297,7 +297,7 @@ check11("PS5 Pro at £880 too dear", s.triage(CATS["ps5pro"], item("PS5 Pro cons
 check11("DualSense Edge rejected", s.triage(CATS["ps5pro"], item("PS5 Pro DualSense Edge controller", 150, fb=200)), None)
 check11("normal PS5 category still skips Pro", s.triage(CATS["ps5"], item("PS5 Pro 2TB console", 400, fb=200)), None)
 check11("other categories still capped at £500", s.buy_target(2000, 10) <= 500, True)
-check11("PS5 Pro at £760 (+£20 fee = over £770 max) too dear since 11 Nov", s.triage(CATS["ps5pro"], item("PS5 Pro console 2TB boxed", 760, 0, fb=200)), None)
+check11("PS5 Pro shown at £781 (fee included) is over the £780 max", s.triage(CATS["ps5pro"], item("PS5 Pro console 2TB boxed", 781, 0, fb=200)), None)
 r = run("ps5pro", item("Sony PlayStation 5 Pro 2TB Console boxed", 740, 0, fb=200), details())
 check11("PS5 Pro £740 is a DEAL needing £100", (r["verdict"], r["required_profit"]), ("DEAL", 100))
 print(f"PS5 Pro: {sum(R11)}/{len(R11)} passed")
@@ -491,7 +491,7 @@ _xb = CATS["xboxsx"]
 check18("Xbox disc target clears £60 at a typical sale", s.cat_target(_xb, _xb["models"][1]), 494.6)   # 25 Nov prices (typical £585, min £60); was 380.32
 r = run("xboxsx", item("Xbox Series X 1TB console with controller", 340, fb=200), details())
 check18("Xbox deal needs £75 (price band) and clears the £60 floor", (r["required_profit"], r["safe_profit"] >= 60), (75, True))
-check18("Xbox £1 over target: no offer alert in #deals (goes to #send-an-offer lane)", s.for_deals(run("xboxsx", {**item("Xbox Series X 1TB console with controller", 482, fb=200), "buyingOptions": ["FIXED_PRICE", "BEST_OFFER"]}, details()) or {}), False)
+check18("Xbox £1 over target: no offer alert in #deals (goes to #send-an-offer lane)", s.for_deals(run("xboxsx", {**item("Xbox Series X 1TB console with controller", 498, fb=200), "buyingOptions": ["FIXED_PRICE", "BEST_OFFER"]}, details()) or {}), False)
 d = details(); d["description"] = "Selling my Xbox Series X. Console only, no controller included, sorry."
 check18("description says no controller -> rejected", run("xboxsx", item("Xbox Series X 1TB console", 330, fb=200), d), None)
 d = details(); d["description"] = "Console only used a few times, comes with controller and leads."
@@ -785,9 +785,9 @@ r = run("ps5pro", {**_it27, "condition": "Used"}, details())
 check27("very cheap PS5 Pro: note added and never HOT",
         (any(n.startswith("⚠️ Too cheap to be true?") for n in r["notes"].split("\n")), r["rating"] != "HOT", "scam" in r["notes"]), (True, True, True))
 check27("the old 'Unusually cheap' note is gone", "Unusually cheap" in r["notes"], False)
-r = run("ps5pro", {**item("Sony PS5 Pro 2TB console with controller", 680, fb=500), "condition": "New"}, details())
+r = run("ps5pro", {**item("Sony PS5 Pro 2TB console with controller", 700, fb=500), "condition": "New"}, details())
 check27("new at £700 all-in (under £790) -> flagged via the shop-price rule", "Too cheap to be true" in r["notes"], True)
-r = run("ps5pro", {**item("Sony PS5 Pro 2TB console with controller", 680, fb=500), "condition": "Used"}, details())
+r = run("ps5pro", {**item("Sony PS5 Pro 2TB console with controller", 700, fb=500), "condition": "Used"}, details())
 check27("same price listed used -> not flagged", "Too cheap to be true" in (r["notes"] or ""), False)
 print(f"B3 too cheap to be true: {sum(R27)}/{len(R27)} passed")
 
@@ -1071,3 +1071,14 @@ check35("offer 13% over target (new 12-15% band) -> small", s.is_small({**_o, "a
 check35("offer 10% over target -> normal #send-an-offer", s.is_small({**_o, "all_in": 440}), False)
 check35("NOT A DEAL never small", s.is_small({**_o, "verdict": "PASS", "all_in": 452}), False)
 print(f"Small lane: {sum(R35)}/{len(R35)} passed")
+
+# --- 36. Buyer fee is already inside eBay's shown price (1 Dec 2026, user spotted cards ~£15 too high) ---
+R36 = []
+def check36(name, got, want):
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   got={got!r} want={want!r}"))
+    R36.append(ok)
+c = s.triage(CATS["xboxsx"], item("Microsoft Xbox Series X Home Console Black with Controller", 414.70, 10, fb=200))
+check36("real listing: shown £414.70 (incl. £14.70 fee) + £10 post = £424.70 all-in, not £439.69", (c["all_in"], c["fee"]), (424.7, 14.7))
+check36("included fee matches eBay's page on £537.10 (fee £17.10)", s.included_fee(537.10), 17.1)
+print(f"Fee fix: {sum(R36)}/{len(R36)} passed")

@@ -201,6 +201,16 @@ def buyer_fee(price: float) -> float:
     return round(0.10 + 0.07 * min(p, 20) + 0.04 * max(0, min(p, 300) - 20) + 0.02 * max(0, min(p, 4000) - 300), 2)
 
 
+def included_fee(shown: float) -> float:
+    """eBay's API (and its pages) show private-seller prices WITH the buyer protection fee already included
+    (checked 1 Dec 2026: page '£414.70 incl. £14.70 Buyer Protection fee', API price 414.70). Return that
+    included fee, so offers can be worked out on the seller's own price."""
+    p = max(shown, 0)
+    for _ in range(4):
+        p = shown - buyer_fee(p)
+    return round(shown - p, 2)
+
+
 def model_for(cat: dict, text: str) -> dict | None:
     return next((m for m in cat["models"] if re.search(m["match"], text)), None)
 
@@ -220,8 +230,8 @@ def triage(cat: dict, item: dict) -> dict | None:
     ship_opts = item.get("shippingOptions") or []
     ship_known = bool(ship_opts and "shippingCost" in ship_opts[0])
     ship = float(ship_opts[0]["shippingCost"].get("value", 0) or 0) if ship_known else 0.0
-    fee = buyer_fee(price)                       # assume a private seller until the details say business
-    all_in = round(price + ship + fee, 2)
+    fee = included_fee(price)                    # already inside the shown price (private seller assumed until details say business)
+    all_in = round(price + ship, 2)              # 1 Dec fix: the fee used to be added a second time
 
     best_target = max(cat_target(cat, m) for m in cat["models"])
     gate = best_target * (1 + offer_zone(cat))
@@ -354,7 +364,7 @@ def score(cat: dict, cand: dict, details: dict | None) -> dict | None:
                 return None                                   # seller says no controller included
 
     if details and (details.get("seller") or {}).get("sellerAccountType") == "BUSINESS" and cand.get("fee"):
-        cand = {**cand, "all_in": round(cand["all_in"] - cand["fee"], 2), "fee": 0}   # business sellers: no buyer fee
+        cand = {**cand, "fee": 0}                     # business sellers: no buyer fee in the price at all
     lane = cand["lane"]
     model = next((m for m in cat["models"] if m["name"] == cand["model"]), None)
     if lane == "VAGUE":
@@ -389,7 +399,7 @@ def score(cat: dict, cand: dict, details: dict | None) -> dict | None:
         ot = offer_target(cat, model)
         fee_rate = 1 if cand.get("fee") else 0
         lane_offer = int(ot - ship - fee_rate * buyer_fee(ot - ship))
-        suggested_offer = lane_offer if lane_offer < cand["price"] else None
+        suggested_offer = lane_offer if lane_offer < cand["price"] - (cand.get("fee") or 0) else None
     else:
         return None
 
