@@ -38,7 +38,7 @@ function b64(bytes: Uint8Array): string {
 }
 
 type Run = {
-  mode: "run" | "shadow" | "dry";
+  mode: "run" | "shadow" | "dry" | "slow_auction" | "slow_offer";
   C: Any; ctx: L.Ctx; table: string; write: boolean; post: boolean; ai: boolean;
   usage: Map<string, number>; limited: Map<string, number>; exhausted: Set<string>; exhaustedDirty: boolean;
   token: string; hooks: Record<string, string | null>; gone: Set<string>; t0: number; timing: Record<string, number>;
@@ -583,6 +583,146 @@ async function reportUsage(R: Run, refreshCard: boolean) {
   if (id) await setState("usage_msg_id", id);
 }
 
+
+// ---------- slow deals (1 Dec): auctions ending within 24 h (hourly) + Best Offer listings 7+ days old (every 2 h) ----------
+// No speed race here, so no AI check and no detail lookups: 2 eBay calls per run (console sweep + Quest keyword).
+async function slowSearch(R: Run, extra: string[], sort: string, query: string | null, categoryIds: string | null, pmin: number, pmax: number): Promise<Any[]> {
+  const filter = [...extra, "conditions:{NEW|USED}", "itemLocationCountry:GB", `price:[${pmin}..${pmax}]`, "priceCurrency:GBP"].join(",");
+  const p = new URLSearchParams({ filter, sort, limit: "200" });
+  if (query) p.set("q", query);
+  if (categoryIds) p.set("category_ids", categoryIds);
+  const r = await ebayGet(R, `${EBAY}/buy/browse/v1/item_summary/search?${p}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return (await r.json()).itemSummaries ?? [];
+}
+function fmtLeft(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+async function slowScan(R: Run, kind: "auction" | "offer") {
+  const C = R.C, LOG = R.ctx.LOG, now = new Date();
+  const enabled = C.categories.filter((c: Any) => c.enabled && c.models.length);
+  const byId: Record<string, Any> = Object.fromEntries(enabled.map((c: Any) => [c.id, c]));
+  const jobs: { cats: Any[]; q: string | null; catIds: string | null }[] = [];
+  for (const s of C.sweeps ?? []) {
+    const m = s.cats.map((id: string) => byId[id]).filter(Boolean);
+    if (m.length) jobs.push({ cats: m, q: null, catIds: s.category_ids });
+  }
+  const swept = new Set(jobs.flatMap((j) => j.cats.map((c: Any) => c.id)));
+  for (const c of enabled) if (!swept.has(c.id)) jobs.push({ cats: [c], q: (c.fast_queries ?? c.queries)[0], catIds: null });
+  // wider price window for old Best Offer listings (we suggest an offer down to our buy price)
+  const slowC = structuredClone(C);
+  if (kind === "offer") slowC.offer_zone_pct = 0.25;
+  for (const c of slowC.categories) delete c.no_offers;
+  const ctx = L.newCtx(slowC);
+  const end24 = new Date(now.getTime() + 24 * 3600e3).toISOString().replace(/\.\d+Z$/, "Z");
+  const weekAgo = new Date(now.getTime() - 7 * 86400e3).toISOString().replace(/\.\d+Z$/, "Z");
+  const found: Any[] = [];
+  const seenIds = new Set<string>();
+  const live = new Map<string, Any>();
+  const results = await Promise.all(jobs.map(async (j) => {
+    const tmax = Math.max(...j.cats.flatMap((c: Any) => c.models.map((m: Any) => L.catTarget(C, c, m))));
+    const pmin = Math.min(...j.cats.map((c: Any) => c.price_min ?? 50));
+    const pmax = Math.ceil(kind === "auction" ? tmax : tmax * 1.25);
+    try {
+      const items = kind === "auction"
+        ? await slowSearch(R, ["buyingOptions:{AUCTION}", `itemEndDate:[..${end24}]`], "endingSoonest", j.q, j.catIds, pmin, pmax)
+        : await slowSearch(R, ["buyingOptions:{BEST_OFFER}", `itemStartDate:[..${weekAgo}]`], "price", j.q, j.catIds, pmin, pmax);
+      return { j, items };
+    } catch (e) { LOG.push(`⚠️ slow ${kind} search failed: ${(e as Error).message}`); return { j, items: [] as Any[] }; }
+  }));
+  for (const { j, items } of results) {
+    LOG.push(`⏳ ${kind}: ${items.length} listings (${j.cats.map((c: Any) => c.id).join(", ")})`);
+    for (const it of items) {
+      live.set(it.itemId, it);
+      if (seenIds.has(it.itemId)) continue;
+      const bid = it.currentBidPrice ?? it.price;
+      if (!bid?.value) continue;
+      const item = { ...it, price: bid };
+      for (const c0 of j.cats) {
+        const cat = slowC.categories.find((c: Any) => c.id === c0.id);
+        const cand = L.triage(ctx, cat, item);
+        if (!cand || cand.lane !== "EXACT") continue;
+        const model = c0.models.find((m: Any) => m.name === cand.model);
+        if (!model) continue;
+        const target = L.catTarget(C, c0, model);
+        const ok = kind === "auction" ? cand.all_in <= target * 0.85 : cand.best_offer && cand.all_in <= target * 1.25;
+        if (!ok) continue;
+        seenIds.add(it.itemId);
+        found.push({ cat: c0, cand, it, model, target });
+        break;
+      }
+    }
+  }
+  mark(R, "searched");
+  const have = new Set<string>();
+  const ids = found.map((f) => f.cand.item_id);
+  for (let k = 0; k < ids.length; k += 150) {
+    const rows = await sb(`slow_deals?select=item_id&kind=eq.${kind}&item_id=in.(${encodeURIComponent(q(ids.slice(k, k + 150)))})`) ?? [];
+    for (const r of rows) have.add(r.item_id);
+  }
+  const fresh = found.filter((f) => !have.has(f.cand.item_id));
+  LOG.push(`⏳ ${kind}: ${found.length} under the line, ${fresh.length} new`);
+  if (!R.hooks.slow && R.post) LOG.push("⚠️ no ⏳ slow-deals webhook yet: nothing posted or saved");
+  let posted = 0;
+  for (const f of fresh.slice(0, 15)) {
+    const { cat, cand, it, model, target } = f;
+    const ship = Number(cand.shipping || 0);
+    const sugg = Math.trunc(target - ship - L.buyerFee(target - ship));
+    const typical = model.typical ?? model.strong;
+    const profitAt = (pay: number) => Math.round(L.netSale(typical) - cat.post_out - C.packaging_cost - pay);
+    const endAt: string | null = it.itemEndDate ?? null;
+    const fields: Any[] = [];
+    let author: string, desc: string;
+    if (kind === "auction") {
+      const bids = Number(it.bidCount ?? 0);
+      author = `⏳ AUCTION · ends in ${fmtLeft(Date.parse(endAt ?? "") - now.getTime())} · ${model.name}`;
+      fields.push({ name: "Now", value: `£${Number(cand.price).toFixed(2)} + £${ship.toFixed(2)} post · ${bids} bid${bids === 1 ? "" : "s"}`, inline: true });
+      fields.push({ name: "Max bid", value: `**£${sugg}** (~£${profitAt(target)} profit at an average resale)`, inline: true });
+      desc = `Bid near the end and never go over the max bid.` + (endAt ? ` Ends <t:${Math.floor(Date.parse(endAt) / 1000)}:R>.` : "");
+    } else {
+      const ageD = it.itemCreationDate ? Math.floor((now.getTime() - Date.parse(it.itemCreationDate)) / 86400e3) : null;
+      author = `⏳ OLD LISTING · BEST OFFER${ageD !== null ? ` · listed ${ageD} days ago` : ""} · ${model.name}`;
+      fields.push({ name: "Asking", value: `£${Number(cand.all_in).toFixed(2)} incl. post`, inline: true });
+      fields.push({ name: "Offer", value: `**£${sugg}** + post (~£${profitAt(target)} profit if accepted)`, inline: true });
+      desc = `Unsold for a week+, so the seller may take less. If they counter, don't go above about £${sugg + 10}.`;
+    }
+    fields.push({ name: "Seller", value: `${cand.seller_feedback} feedback · ${cand.seller_pct}%`, inline: true });
+    const embed: Any = { author: { name: author.slice(0, 256) }, title: String(cand.title).slice(0, 256), url: cand.url, color: 0x3498DB,
+      description: desc + "\n_Not checked by the AI: read the description and photos._", fields,
+      footer: { text: `${cat.label ?? cat.id} · max all-in £${Math.round(target)}` } };
+    if (cand.image_url) embed.thumbnail = { url: cand.image_url };
+    const payload = { embeds: [embed], allowed_mentions: { parse: [] }, flags: 4096 };
+    if (!R.post || !R.hooks.slow) { LOG.push(`⏳ (not posted) ${kind}: ${L.short(cand)} · ${kind === "auction" ? "max bid" : "offer"} £${sugg}`); continue; }
+    let msg: string | null = null;
+    try { msg = await postHook(R.hooks.slow, payload); posted++; } catch (e) { LOG.push(`⚠️ slow post failed: ${(e as Error).message}`); continue; }
+    await sb("slow_deals", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify({
+      item_id: cand.item_id, kind, category: cat.id, variant: model.name, title: cand.title, url: cand.url, all_in: cand.all_in,
+      target, suggestion: sugg, end_at: endAt, msg_id: msg, payload }) }).catch((e) => LOG.push(`⚠️ slow save failed: ${e.message}`));
+    LOG.push(`⏳ posted ${kind}: ${L.short(cand)} · ${kind === "auction" ? "max bid" : "offer"} £${sugg}`);
+  }
+  // auctions: one silent update on the card in its last hour
+  let ending = 0;
+  if (kind === "auction" && R.post && R.hooks.slow) {
+    const soon = new Date(now.getTime() + 75 * 60000).toISOString();
+    const rows = await sb(`slow_deals?select=item_id,msg_id,payload,suggestion,end_at&kind=eq.auction&end_alerted=eq.false&msg_id=not.is.null&end_at=lte.${soon}&end_at=gte.${now.toISOString()}`) ?? [];
+    for (const r of rows) {
+      const it = live.get(r.item_id);
+      const e = r.payload.embeds[0];
+      let line = "⏰ **Ends within the hour**";
+      if (it) {
+        const bid = Number((it.currentBidPrice ?? it.price)?.value ?? 0);
+        line += ` · now £${bid.toFixed(2)} (${it.bidCount ?? 0} bids)` + (bid > Number(r.suggestion) ? " · **over the max bid, skip**" : " · still under the max bid");
+      }
+      e.description = line + "\n" + e.description;
+      await editHook(R.hooks.slow, r.msg_id, { embeds: [e], allowed_mentions: { parse: [] } }).catch(() => false);
+      await sb(`slow_deals?item_id=eq.${encodeURIComponent(r.item_id)}&kind=eq.auction`, { method: "PATCH", body: JSON.stringify({ end_alerted: true }) }).catch(() => {});
+      ending++;
+    }
+  }
+  return { kind, found: found.length, fresh: fresh.length, posted, ending_updates: ending };
+}
+
 // ---------- entry ----------
 Deno.serve(async (req) => {
   const u = new URL(req.url);
@@ -619,7 +759,9 @@ Deno.serve(async (req) => {
     const ok = id ? await editHook(hooks.logs, id, { embeds: L.alertPayload(C0, row, false).payload.embeds, allowed_mentions: { parse: [] } }) : false;
     return Response.json({ posted: !!id, posted_ms, edited: ok });
   }
-  const lockKey = mode === "run" ? "scanner_lock" : "scanner_shadow_lock";
+  const slowKind: "auction" | "offer" | null = mode === "slow_auction" ? "auction" : mode === "slow_offer" ? "offer" : null;
+  const slowDry = !!slowKind && u.searchParams.get("dry") === "1";
+  const lockKey = slowKind ? `slow_lock_${slowKind}` : mode === "run" ? "scanner_lock" : "scanner_shadow_lock";
   if (mode !== "dry") {
     const ok = await rpc("try_lock", { p_key: lockKey, p_secs: 55 }).catch(() => false);
     if (ok !== true) return Response.json({ skipped: "previous run still going" });
@@ -628,7 +770,7 @@ Deno.serve(async (req) => {
   try { Object.assign(C, JSON.parse(state.scanner_config ?? "{}")); } catch { /* bad override ignored */ }
   const R: Run = {
     mode, C, ctx: L.newCtx(C), table: mode === "run" ? "flip_listings" : "shadow_listings",
-    write: mode !== "dry", post: mode === "run", ai: mode === "run",
+    write: mode !== "dry" && !slowDry, post: mode === "run" || (!!slowKind && !slowDry), ai: mode === "run",
     usage: new Map(), limited: new Map(), exhausted: new Set(), exhaustedDirty: false,
     token: "", hooks: {}, gone: new Set(), t0, timing: {}, notable: false, savedIds: new Set(), lockKey, lockReleased: false,
     aiDown: Date.parse(state.ai_down_until ?? "") > Date.now(), aiOk: false, aiFail: false,
@@ -641,12 +783,12 @@ Deno.serve(async (req) => {
     if (mode === "run" && tokLeft < 45 * 60000) requestTokenRefresh().catch(() => {});
     if (!R.token || tokLeft < 60000) { R.ctx.LOG.push("⚠️ eBay token missing or expired: asked GitHub to renew it, skipping this run"); throw new Error("no token"); }
     const [hooks, used] = await Promise.all([
-      mode === "run" ? rpc("scanner_hooks") : Promise.resolve({}),
+      mode === "run" || slowKind ? rpc("scanner_hooks") : Promise.resolve({}),
       sb(`api_usage?select=name,calls&day=eq.${L.usageDay()}`),
     ]);
     R.hooks = hooks ?? {};
     const usedToday: Record<string, number> = Object.fromEntries((used ?? []).map((r: Any) => [r.name, r.calls]));
-    out = await scan(R, state, usedToday);
+    out = slowKind ? await slowScan(R, slowKind) : await scan(R, state, usedToday);
     if (!out.skipped && out.full && R.write) await setState(mode === "run" ? "last_full_scan" : "shadow_last_full_scan", new Date().toISOString());
   } catch (e) {
     out.error = (e as Error).message;
