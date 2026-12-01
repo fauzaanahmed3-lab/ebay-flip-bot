@@ -118,6 +118,28 @@ def listing_text(details: dict) -> str:
     return " | ".join(p for p in parts if p)
 
 
+SCAM_WORDS = re.compile(r"bank transfer|whats ?app|paypal (friends|family|f ?& ?f|gift)|friends (and|&) family|"
+                        r"(email|text|call|contact|message) me (on|at|via|before)|pay (outside|off) ebay|off ebay|"
+                        r"direct (payment|transfer)", re.I)
+
+
+def scam_signals(cand: dict, details: dict | None) -> list[str]:
+    """1 Dec: cancel/scam warning signs. Never blocks: the card is posted with a red line and no ping."""
+    why = []
+    m = SCAM_WORDS.search(listing_text(details)) if details else None
+    if m:
+        why.append(f"says \"{m.group(0).lower()}\" (only ever pay through eBay)")
+    if details:
+        acct = (details.get("seller") or {}).get("sellerAccountType")
+        qty = ((details.get("estimatedAvailabilities") or [{}])[0] or {}).get("estimatedAvailableQuantity")
+        if acct == "INDIVIDUAL" and isinstance(qty, (int, float)) and qty >= 2:
+            why.append(f"private seller with {int(qty)} in stock")
+    fb = cand.get("seller_feedback")
+    if fb is not None and fb < 10:
+        why.append(f"seller has only {fb} feedback")
+    return why
+
+
 def dead_in(details: dict) -> str | None:
     """The phrase that says the unit is broken, or None. Checked on every looked-up listing, AI or not."""
     text = norm(listing_text(details)).replace("\u2019", "'")
@@ -237,6 +259,8 @@ def triage(cat: dict, item: dict) -> dict | None:
     gate = best_target * (1 + offer_zone(cat))
     if cat.get("offer_channel"):                                       # the #send-an-offer lane can reach a bit higher
         gate = max(gate, max(offer_target(cat, m) for m in cat["models"]) * (1 + CONFIG["offer_zone_pct"]))
+    if cat.get("extra_band"):
+        gate = max(gate, best_target + cat["extra_band"])
     if all_in > gate:                                                  # stage 2: price gate (maths, final)
         return _no(cat["id"], "too pricey")
 
@@ -286,7 +310,8 @@ def triage(cat: dict, item: dict) -> dict | None:
     if model:
         target = cat_target(cat, model)
         if (all_in > target and not (best_offer and all_in <= target * (1 + offer_zone(cat)))
-                and not in_offer_lane(cat, model, all_in, best_offer)):
+                and not in_offer_lane(cat, model, all_in, best_offer)
+                and not (cat.get("extra_band") and all_in <= target + cat["extra_band"])):
             return _no(cat["id"], "too pricey")                          # e.g. an XM5 priced like an XM6
         return {**cand, "lane": "EXACT", "model": model["name"]}
     if re.search(cat["family"], t):
@@ -394,6 +419,8 @@ def score(cat: dict, cand: dict, details: dict | None) -> dict | None:
         ot = offer_target(cat, model)                          # offer lane categories: never suggest more than the lane allows
         aim = min(target, ot) if ot else target
         suggested_offer = int(aim - ship - fee_rate * buyer_fee(aim - ship))   # offer + postage + fee = aim
+    elif cat.get("extra_band") and lane in ("EXACT", "GEM") and all_in <= target + cat["extra_band"]:
+        verdict = "OFFER"                                      # 1 Dec: a little over target -> 🟡 #send-an-offer
     elif lane in ("EXACT", "GEM") and in_offer_lane(cat, model, all_in, cand["best_offer"]):
         verdict, offer_lane = "OFFER", True                    # not good enough for #deals, fine for #send-an-offer
         ot = offer_target(cat, model)
@@ -463,6 +490,11 @@ def score(cat: dict, cand: dict, details: dict | None) -> dict | None:
         rating = "SOLID"
     if too_cheap and rating == "HOT":
         rating = "CHECK"                                   # a price this low is never a "buy fast" until a human checks it
+    risk = scam_signals(cand, details)
+    if risk:
+        notes.insert(0, "⚠️ SCAM/CANCEL RISK: " + "; ".join(risk) + ".")
+        if rating in ("HOT", "SOLID"):
+            rating = "CHECK"                               # posted, but no @everyone ping
     if tags:
         notes.append("🏷️ " + " · ".join(tags))
 
@@ -1235,12 +1267,22 @@ def is_small(row: dict) -> bool:
     lane = CONFIG.get("small_lane")
     if not lane or row.get("rating") == "HOT" or row.get("verdict") not in ("DEAL", "OFFER"):
         return False
+    cat = CAT_BY_ID.get(row.get("category"), {})
+    if cat.get("extra_band"):                                  # 1 Dec: Quest 3 band £0-20 over target only
+        t0 = float(row.get("buy_target") or 0)
+        a0 = float(row["all_in"]) if row.get("all_in") is not None else float(row.get("price") or 0) + float(row.get("shipping") or 0)
+        return row["verdict"] == "OFFER" and t0 < a0 <= t0 + cat["extra_band"]
     floor = (lane.get("below_safe_profit") or {}).get(row.get("category"))
     if row["verdict"] == "DEAL" and floor is not None and float(row.get("safe_profit") or 0) < floor:
         return True
     t = float(row.get("buy_target") or 0)
     all_in = float(row["all_in"]) if row.get("all_in") is not None else float(row.get("price") or 0) + float(row.get("shipping") or 0)
     return row["verdict"] == "OFFER" and t > 0 and all_in > t * (1 + lane.get("offer_zone_pct", 0.12))
+
+
+def for_small(row: dict) -> bool:
+    """Goes to 🟡 #send-an-offer (small lane), when that webhook exists."""
+    return row.get("status") not in ("ai_rejected", "gone_before_post") and is_small(row)
 
 
 def quiet(row: dict) -> bool:

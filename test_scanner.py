@@ -32,7 +32,7 @@ check("normalise 'WH-1000 XM 6'", "xm6" in s.norm("Sony WH-1000 XM 6"), True)
 check("steam deck target uses £100 rule", s.buy_target(530, 9), 402.7)   # B5: resale is net of eBay buyer fee (was 420)
 check("target never above £500", s.buy_target(985, 6), 500)
 
-r = run("quest3", item("Meta Quest 3 512GB with controllers", 245, fb=250), details())   # 25 Nov prices: 230 is now "too cheap to be true"
+r = run("quest3", item("Meta Quest 3 512GB with controllers", 265, fb=250), details())   # 25 Nov prices: 230 is now "too cheap to be true"
 check("quest 512 exact + big margin = HOT", (r["lane"], r["verdict"], r["rating"], r["variant"]), ("EXACT", "DEAL", "HOT", "Quest 3 · 512GB"))
 check("quest 3S rejected", run("quest3", item("Meta Quest 3S 128GB", 150), details()), None)
 check("quest 3 standalone not mistaken for 3S", s.triage(CATS["quest3"], item("Meta Quest 3 Standalone VR Headset", 150))["lane"], "EXACT")
@@ -61,8 +61,8 @@ check("sony xm5 too dear for xm5 target", run("sony", item("Sony WH-1000XM5", 95
 r = run("steamdeck", item("Valve Steam Deck 512GB handheld", 380), details({"Screen Type": "OLED"}))
 check("vague steam deck confirmed OLED = GEM", (r["lane"], r["variant"]), ("GEM", "Steam Deck OLED 512GB"))
 check("steam deck LCD rejected", run("steamdeck", item("Steam Deck LCD 512GB", 300), details()), None)
-r = run("steamdeck", item("Steam Deck OLED 512GB", 396, 5), details())
-check("steam deck £401 all-in needs £100", (r["required_profit"], r["profit"] >= 100), (100, True))
+r = run("steamdeck", item("Steam Deck OLED 1TB", 420, 5), details())
+check("steam deck £425 all-in needs £100", (r["required_profit"], r["profit"] >= 100), (100, True))
 
 check("wrong eBay category rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, cat_name="Mobile Phone Cases")), None)
 check("foreign seller rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, country="CN")), None)
@@ -112,7 +112,7 @@ def check3(name, got, want):
     R3.append(ok)
 
 check3("XM5 priced like an XM6 is dropped before a lookup", s.triage(CATS["sony"], item("Sony WH-1000XM5", 150)), None)
-r = run("quest3", item("Meta Quest 3 512GB", 255, fb=250), details())
+r = run("quest3", item("Meta Quest 3 512GB", 285, fb=250), details())
 check3("not HOT if it only breaks even at an average price", (r["rating"], r["safe_profit"] < 50), ("SOLID", True))
 check3("vague listing whose specifics name another model is rejected",
        run("sony", item("Sony noise cancelling headphones black", 90), details({"Model": "Sony WH-CH720N"})), None)
@@ -178,7 +178,7 @@ check5("case for Switch 2 rejected", s.triage(CATS["switch2"], item("Hard case f
 r = run("osmo3", item("DJI Osmo Pocket 3 Creator Combo", 235, fb=200), details())
 check5("Osmo Pocket 3 Creator Combo priced as combo", r["variant"], "Osmo Pocket 3 Creator Combo")
 check5("filters for Osmo rejected", s.triage(CATS["osmo3"], item("ND filters for DJI Osmo Pocket 3", 25)), None)
-r = run("quest3", item("Meta Quest 3 512GB", 294, offer=True, fb=200), details())
+r = run("quest3", item("Meta Quest 3 512GB", 320, offer=True, fb=200), details())
 check5("12% offer zone catches a listing ~8% over target", r["verdict"], "OFFER")
 print(f"new categories: {sum(R5)}/{len(R5)} passed")
 
@@ -488,7 +488,7 @@ def check18(name, got, want):
 _on = sorted(x["id"] for x in s.CONFIG["categories"] if x.get("enabled"))
 check18("on: PS5 Pro, Quest 3, Xbox Series X + S, standard PS5 (offers), Switch 2 + Steam Deck (19 Nov, via the console sweep)", _on, ["ps5", "ps5pro", "quest3", "steamdeck", "switch2", "xboxss", "xboxsx"])
 _xb = CATS["xboxsx"]
-check18("Xbox disc target clears £60 at a typical sale", s.cat_target(_xb, _xb["models"][1]), 494.6)   # 25 Nov prices (typical £585, min £60); was 380.32
+check18("Xbox disc target clears £60 at a typical sale", s.cat_target(_xb, _xb["models"][1]), 484.8)   # 25 Nov prices (typical £585, min £60); was 380.32
 r = run("xboxsx", item("Xbox Series X 1TB console with controller", 340, fb=200), details())
 check18("Xbox deal needs £75 (price band) and clears the £60 floor", (r["required_profit"], r["safe_profit"] >= 60), (75, True))
 check18("Xbox £1 over target: no offer alert in #deals (goes to #send-an-offer lane)", s.for_deals(run("xboxsx", {**item("Xbox Series X 1TB console with controller", 498, fb=200), "buyingOptions": ["FIXED_PRICE", "BEST_OFFER"]}, details()) or {}), False)
@@ -774,7 +774,7 @@ R27, check27 = _mk(27)
 _pp = CATS["ps5pro"]; _pm = _pp["models"][0]
 check27("ps5pro and xboxsx have a new shop price, quest3 does not",
         (CATS["ps5pro"].get("new_shop_price"), CATS["xboxsx"].get("new_shop_price"), CATS["quest3"].get("new_shop_price")), (790, 670, None))
-check27("under 75% of typical -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 680, "used")), True)
+check27("under 75% of typical -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 660, "used")), True)
 check27("just above 75% of typical, used -> not flagged", s.too_cheap_to_be_true(_pp, _pm, 700, "used"), None)
 check27("listed new and under the shop price -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 700, "new")), True)
 check27("'sealed' also counts as new", bool(s.too_cheap_to_be_true(_pp, _pm, 700, "sealed")), True)
@@ -839,11 +839,11 @@ check29("profit uses the net resale price",
         r["profit"], round(s.net_sale(_qm["strong"]) - CATS["quest3"]["post_out"] - s.PACK - r["all_in"], 2))
 check29("safe profit uses the net typical price",
         r["safe_profit"], round(s.net_sale(_qm["typical"]) - CATS["quest3"]["post_out"] - s.PACK - r["all_in"], 2))
-check29("buy target follows the 25 Nov prices (quest 512: £287.10)", s.cat_target(CATS["quest3"], _qm), 287.1)
+check29("buy target follows the 1 Dec prices (quest 512: £299.99, capped below the £300 band)", s.cat_target(CATS["quest3"], _qm), 299.99)
 check29("target still leaves the required profit", all(s.net_sale(m["strong"]) - CATS["quest3"]["post_out"] - s.PACK - s.cat_target(CATS["quest3"], m) >= s.required_profit(s.cat_target(CATS["quest3"], m)) - 0.01 for m in CATS["quest3"]["models"]), True)
 check29("prices_checked set on every enabled category",
         {c["id"]: c.get("prices_checked") for c in s.CONFIG["categories"] if c.get("enabled")},
-        {k: "2026-11-25" for k in ("quest3", "steamdeck", "switch2", "ps5", "xboxsx", "xboxss", "ps5pro")})
+        {k: "2026-12-01" for k in ("quest3", "steamdeck", "switch2", "ps5", "xboxsx", "xboxss", "ps5pro")})
 check29("price_age: label + fresh", s.price_age("2026-11-11", _date(2026, 11, 16)), ("prices checked 11 Nov", False))
 check29("price_age: exactly 14 days is not stale, 15 is", (s.price_age("2026-11-01", _date(2026, 11, 15))[1], s.price_age("2026-11-01", _date(2026, 11, 16))[1]), (False, True))
 check29("price_age: no date -> nothing", s.price_age(None, _date(2026, 11, 16)), ("", False))
@@ -854,9 +854,9 @@ _pos.environ.update(DISCORD_WEBHOOK_URL="https://d/deals")
 _row29 = run("ps5pro", item("Sony PS5 Pro 2TB console with controller", 700, fb=500), details())
 s.discord_alert(_row29)
 _e = _sent29[0]["embeds"][0]
-_d = _dt.now(_tz.utc).date(); _label = f"prices checked 25 Nov"
-check29("card footer shows when prices were checked", _e["footer"]["text"].endswith(" · prices checked 25 Nov"), True)
-_stale = (_d - _date(2026, 11, 25)).days > 14
+_d = _dt.now(_tz.utc).date(); _label = f"prices checked 1 Dec"
+check29("card footer shows when prices were checked", _e["footer"]["text"].endswith(" · prices checked 1 Dec"), True)
+_stale = (_d - _date(2026, 12, 1)).days > 14
 check29("old-price warning appears only when over 14 days old",
         any("over 2 weeks old" in f["value"] for f in _e["fields"] if f["name"].endswith("Notes")), _stale)
 _orig = CATS["ps5pro"]["prices_checked"]; CATS["ps5pro"]["prices_checked"] = "2020-01-01"
@@ -913,7 +913,7 @@ check32("Series S needs a controller", _ss.get("needs_controller"), True)
 for _m in (_m1, _m5):
     check32(f"{_m['name']}: target leaves £80+ at a typical sale",
             round(s.net_sale(_m["typical"]) - _ss["post_out"] - s.PACK - s.cat_target(_ss, _m), 2) >= 80, True)
-check32("512GB target is about £226 (25 Nov prices)", s.cat_target(_ss, _m5), 225.7)
+check32("512GB target is about £229 (1 Dec prices)", s.cat_target(_ss, _m5), 228.64)
 check32("1TB target is about £309 (25 Nov prices)", s.cat_target(_ss, _m1), 309.0)
 check32("search window covers the highest target", _ss["price_max"] >= s.cat_target(_ss, _m1), True)
 _c = run("xboxss", item("Xbox Series S 512GB console with controller", 150, ship=5))
@@ -1099,3 +1099,28 @@ _d = details(); _d["seller"] = {"sellerAccountType": "INDIVIDUAL"}
 r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
 check37("private seller tagged", "👤 PRIVATE SELLER" in (r["notes"] or ""), True)
 print(f"Labels + seller type: {sum(R37)}/{len(R37)} passed")
+
+# --- 38. Post first; scam tags never block; Quest +£20 band -> small lane (1 Dec 2026) ---
+R38 = []
+def check38(name, got, want):
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   got={got!r} want={want!r}"))
+    R38.append(ok)
+check38("cards post straight away (no AI wait)", s.CONFIG["edge"]["ai_wait_ms"], 0)
+_d = details(); _d["description"] = "Works perfectly. Please pay by bank transfer to save fees."
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
+check38("bank transfer -> still posted, with a scam line, no ping", (bool(r), r and r["notes"].startswith("⚠️ SCAM/CANCEL RISK"), r and r["rating"] in ("CHECK",)), (True, True, True))
+_d = details(); _d["seller"] = {"sellerAccountType": "INDIVIDUAL"}; _d["estimatedAvailabilities"] = [{"estimatedAvailableQuantity": 4}]
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
+check38("private seller with 4 in stock -> scam line", "private seller with 4 in stock" in (r["notes"] or ""), True)
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=3), details())
+check38("3 feedback -> cancel-risk line, not blocked", (bool(r), "only 3 feedback" in (r["notes"] or "")), (True, True))
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), details())
+check38("clean listing -> no scam line", "SCAM" in (r["notes"] or ""), False)
+_q = CATS["quest3"]; _q5 = _q["models"][0]; _qt = s.cat_target(_q, _q5)
+r = run("quest3", item("Meta Quest 3 512GB with controllers", round(_qt + 15, 2), fb=200), details())
+check38("Quest 512 £15 over target, no Best Offer -> OFFER in the small lane", (r and r["verdict"], r and s.is_small(r), r and s.for_small(r)), ("OFFER", True, True))
+check38("Quest 512 £25 over target, no Best Offer -> dropped", s.triage(_q, item("Meta Quest 3 512GB with controllers", round(_qt + 25, 2), fb=200)), None)
+r = run("quest3", item("Meta Quest 3 512GB with controllers", round(_qt - 20, 2), fb=200), details())
+check38("Quest under target stays a normal deal (not small)", (r["verdict"], s.is_small(r)), ("DEAL", False))
+print(f"1 Dec post-first + scam + quest band: {sum(R38)}/{len(R38)} passed")

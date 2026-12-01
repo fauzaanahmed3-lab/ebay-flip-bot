@@ -87,6 +87,21 @@ export function listingText(details: Any): string {
   const parts = [d.conditionDescription || "", stripHtml(d.shortDescription || ""), stripHtml(d.description || "").slice(0, 6000)];
   return parts.filter(Boolean).join(" | ");
 }
+const SCAM_WORDS = new RegExp(String.raw`bank transfer|whats ?app|paypal (friends|family|f ?& ?f|gift)|friends (and|&) family|` +
+  String.raw`(email|text|call|contact|message) me (on|at|via|before)|pay (outside|off) ebay|off ebay|direct (payment|transfer)`, "i");
+export function scamSignals(cand: Any, details: Any | null): string[] {
+  const why: string[] = [];
+  const m = details ? SCAM_WORDS.exec(listingText(details)) : null;
+  if (m) why.push(`says "${m[0].toLowerCase()}" (only ever pay through eBay)`);
+  if (details) {
+    const acct = details.seller?.sellerAccountType;
+    const qty = ((details.estimatedAvailabilities ?? [{}])[0] ?? {}).estimatedAvailableQuantity;
+    if (acct === "INDIVIDUAL" && typeof qty === "number" && qty >= 2) why.push(`private seller with ${Math.trunc(qty)} in stock`);
+  }
+  const fb = cand.seller_feedback;
+  if (fb !== null && fb !== undefined && fb < 10) why.push(`seller has only ${fb} feedback`);
+  return why;
+}
 export function deadIn(details: Any): string | null {
   const text = norm(listingText(details)).replaceAll("’", "'");
   const re = new RegExp(DEAD_SRC, "g");
@@ -173,6 +188,7 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
   const bestTarget = Math.max(...cat.models.map((m: Any) => catTarget(C, cat, m)));
   let gate = bestTarget * (1 + offerZone(C, cat));
   if (cat.offer_channel) gate = Math.max(gate, Math.max(...cat.models.map((m: Any) => offerTarget(C, cat, m) as number)) * (1 + C.offer_zone_pct));
+  if (cat.extra_band) gate = Math.max(gate, bestTarget + cat.extra_band);
   if (allIn > gate) return no(ctx, cat.id, "too pricey");
 
   const junk = [...C.junk, ...(cat.phone ? C.phone_rules.junk : [])];
@@ -209,7 +225,8 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
   const model = modelFor(cat, t);
   if (model) {
     const target = catTarget(C, cat, model);
-    if (allIn > target && !(bestOffer && allIn <= target * (1 + offerZone(C, cat))) && !inOfferLane(C, cat, model, allIn, bestOffer)) {
+    if (allIn > target && !(bestOffer && allIn <= target * (1 + offerZone(C, cat))) && !inOfferLane(C, cat, model, allIn, bestOffer)
+        && !(cat.extra_band && allIn <= target + cat.extra_band)) {
       return no(ctx, cat.id, "too pricey");
     }
     return { ...cand, lane: "EXACT", model: model.name };
@@ -312,6 +329,8 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     const ot = offerTarget(C, cat, model);
     const aim = ot ? Math.min(target, ot) : target;
     suggestedOffer = Math.trunc(aim - ship - feeRate * buyerFee(aim - ship));
+  } else if (cat.extra_band && (lane === "EXACT" || lane === "GEM") && allIn <= target + cat.extra_band) {
+    verdict = "OFFER";                                          // 1 Dec: a little over target -> 🟡 #send-an-offer
   } else if ((lane === "EXACT" || lane === "GEM") && inOfferLane(C, cat, model, allIn, cand.best_offer)) {
     verdict = "OFFER"; offerLane = true;
     const ot = offerTarget(C, cat, model) as number;
@@ -363,6 +382,11 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     rating = "SOLID";
   }
   if (tooCheap && rating === "HOT") rating = "CHECK";
+  const risk = scamSignals(cand, details);
+  if (risk.length) {
+    notes.unshift("⚠️ SCAM/CANCEL RISK: " + risk.join("; ") + ".");
+    if (rating === "HOT" || rating === "SOLID") rating = "CHECK";   // posted, but no @everyone ping
+  }
   if (tags.length) notes.push("🏷️ " + tags.join(" · "));
 
   const [delivery, location] = deliveryAndLocation(cand, details);
@@ -401,10 +425,18 @@ export function forDeals(C: Any, row: Any): boolean {
 export function isSmall(C: Any, row: Any): boolean {
   const lane = C.small_lane;
   if (!lane || row.rating === "HOT" || !["DEAL", "OFFER"].includes(row.verdict)) return false;
+  const cat = catById(C, row.category);
+  if (cat.extra_band) {                                           // 1 Dec: Quest 3 band £0-20 over target only
+    const t0 = Number(row.buy_target || 0), a0 = Number(row.all_in ?? (Number(row.price || 0) + Number(row.shipping || 0)));
+    return row.verdict === "OFFER" && t0 < a0 && a0 <= t0 + cat.extra_band;
+  }
   const floor = (lane.below_safe_profit ?? {})[row.category];
   if (row.verdict === "DEAL" && floor !== undefined && Number(row.safe_profit || 0) < floor) return true;
   const t = Number(row.buy_target || 0), allIn = Number(row.all_in ?? (Number(row.price || 0) + Number(row.shipping || 0)));
   return row.verdict === "OFFER" && t > 0 && allIn > t * (1 + (lane.offer_zone_pct ?? 0.12));
+}
+export function forSmall(C: Any, row: Any): boolean {
+  return !["ai_rejected", "gone_before_post"].includes(row.status) && isSmall(C, row);
 }
 export function catById(C: Any, id: string): Any {
   return C.categories.find((c: Any) => c.id === id) ?? {};

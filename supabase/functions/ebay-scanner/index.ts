@@ -382,7 +382,7 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
         results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected" });
         return;
       }
-      if (L.forDeals(C, row) || L.forOffers(C, row)) toPost.push({ cat, row, details });
+      if (L.forDeals(C, row) || L.forOffers(C, row) || (R.hooks.small && L.forSmall(C, row))) toPost.push({ cat, row, details });
       else if (row.verdict === "DEAL") LOG.push(`🔇 ${L.short(row)}: deal but thin margin, saved not posted`);
       else LOG.push(`🟡 ${L.short(row)}: above target (offer zone), saved not posted`);
       results.push(row);
@@ -448,14 +448,16 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const savedBy = new Map(saved.map((r: Any) => [r.item_id, r]));
   for (const x of items) if (x.row.status === "ai_rejected") LOG.push(`🤖❌ ${L.short(x.row)}: AI said no (${x.row.ai_reason || "no reason"}), not posted`);
   const rank: Record<string, number> = { HOT: 0, SOLID: 1 };
-  const deals = items.filter((x) => L.forDeals(C, x.row)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
-  const offers = items.filter((x) => L.forOffers(C, x.row)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
+  const isSm = (x: Any) => !!R.hooks.small && L.forSmall(C, x.row);
+  const smalls = items.filter(isSm);
+  const deals = items.filter((x) => L.forDeals(C, x.row) && !isSm(x)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
+  const offers = items.filter((x) => L.forOffers(C, x.row) && !isSm(x)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
   const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; small: boolean }>();
-  for (const [list, isOffer] of [[deals, false], [offers, true]] as [Any[], boolean][]) {
+  for (const [list, isOffer] of [[deals, false], [offers, true], [smalls, false]] as [Any[], boolean][]) {
     for (const x of list) {
       const row = { ...(savedBy.get(x.row.item_id) ?? {}), ...x.row };
       if (!done.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
-      const small = !!R.hooks.small && L.isSmall(C, row);   // 3rd lane: silent, no @everyone
+      const small = list === smalls;                        // 3rd lane: silent, no @everyone
       const { payload } = L.alertPayload(C, row, isOffer, new Date(), small);
       if (small) { delete payload.content; payload.allowed_mentions = { parse: [] }; payload.flags = 4096; }
       LOG.push(small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
@@ -491,8 +493,8 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
     if (x.row.ai_verdict === "no") {
       const e = payload.embeds[0];
       e.color = 0x808080;
-      e.title = ("🚫 AI SAYS SKIP · " + e.title).slice(0, 256);
-      e.description = `🚫 **AI: probably not a working ${x.row.variant}** (${x.row.ai_reason || "no reason"}). Check before buying.` + (e.description ? "\n" + e.description : "");
+      e.title = ("🚫 AI: LIKELY JUNK / WRONG ITEM · " + e.title).slice(0, 256);
+      e.description = `🚫 **AI says likely junk or wrong item** (${x.row.ai_reason || "no reason"}). Check before buying.` + (e.description ? "\n" + e.description : "");
     }
     await editHook(p.url, p.msg, { embeds: payload.embeds, allowed_mentions: { parse: [] } });
   }));
