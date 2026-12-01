@@ -91,8 +91,6 @@ const SCAM_WORDS = new RegExp(String.raw`bank transfer|whats ?app|paypal (friend
   String.raw`(email|text|call|contact|message) me (on|at|via|before)|pay (outside|off) ebay|off ebay|direct (payment|transfer)`, "i");
 export function scamSignals(cand: Any, details: Any | null): string[] {
   const why: string[] = [];
-  const m = details ? SCAM_WORDS.exec(listingText(details)) : null;
-  if (m) why.push(`says "${m[0].toLowerCase()}" (only ever pay through eBay)`);
   if (details) {
     const acct = details.seller?.sellerAccountType;
     const qty = ((details.estimatedAvailabilities ?? [{}])[0] ?? {}).estimatedAvailableQuantity;

@@ -126,9 +126,6 @@ SCAM_WORDS = re.compile(r"bank transfer|whats ?app|paypal (friends|family|f ?& ?
 def scam_signals(cand: dict, details: dict | None) -> list[str]:
     """1 Dec: cancel/scam warning signs. Never blocks: the card is posted with a red line and no ping."""
     why = []
-    m = SCAM_WORDS.search(listing_text(details)) if details else None
-    if m:
-        why.append(f"says \"{m.group(0).lower()}\" (only ever pay through eBay)")
     if details:
         acct = (details.get("seller") or {}).get("sellerAccountType")
         qty = ((details.get("estimatedAvailabilities") or [{}])[0] or {}).get("estimatedAvailableQuantity")

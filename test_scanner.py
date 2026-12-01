@@ -1109,7 +1109,7 @@ def check38(name, got, want):
 check38("cards post straight away (no AI wait)", s.CONFIG["edge"]["ai_wait_ms"], 0)
 _d = details(); _d["description"] = "Works perfectly. Please pay by bank transfer to save fees."
 r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
-check38("bank transfer -> still posted, with a scam line, no ping", (bool(r), r and r["notes"].startswith("⚠️ SCAM/CANCEL RISK"), r and r["rating"] in ("CHECK",)), (True, True, True))
+check38("payment words no longer flagged (user undid it 1 Dec)", (bool(r), "SCAM" in (r["notes"] or "")), (True, False))
 _d = details(); _d["seller"] = {"sellerAccountType": "INDIVIDUAL"}; _d["estimatedAvailabilities"] = [{"estimatedAvailableQuantity": 4}]
 r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
 check38("private seller with 4 in stock -> scam line", "private seller with 4 in stock" in (r["notes"] or ""), True)
