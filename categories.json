@@ -888,7 +888,8 @@
         "\\bgame only\\b",
         "\\bcodes?\\b",
         "controller not included",
-        "no pad"
+        "no pad",
+        "\\b(xbox ?1 ?[xs]|one ?[xs])\\b"
       ],
       "wrong_specs": [
         "series ?x\\b"

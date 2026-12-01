@@ -1124,3 +1124,8 @@ check38("Quest 512 £25 over target, no Best Offer -> dropped", s.triage(_q, ite
 r = run("quest3", item("Meta Quest 3 512GB with controllers", round(_qt - 20, 2), fb=200), details())
 check38("Quest under target stays a normal deal (not small)", (r["verdict"], s.is_small(r)), ("DEAL", False))
 print(f"1 Dec post-first + scam + quest band: {sum(R38)}/{len(R38)} passed")
+
+# --- 39. Xbox One X/S never matched as Series X/S (1 Dec 2026, slow-deals dry run found "Xbox 1X ... 1TB") ---
+_t = "Xbox 1X With Power Cable And 2 Games 1TB"
+print(("PASS" if all(s.triage(CATS[c], item(_t, 118, fb=50, offer=True)) is None for c in ("xboxsx", "xboxss")) else "FAIL") + " Xbox 1X is not a Series X or Series S")
+print(("PASS" if s.triage(CATS["xboxss"], item("Xbox One S 1TB console", 90, fb=50)) is None else "FAIL") + " Xbox One S 1TB is not a Series S")
