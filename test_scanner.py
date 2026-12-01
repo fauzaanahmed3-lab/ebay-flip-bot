@@ -711,7 +711,7 @@ _row = run("xboxsx", _bo(item("Xbox Series X 1TB console with controller", _ot +
 _mid = s.discord_alert(_row, offers=True)
 check24("offer card goes to the #send-an-offer webhook", _sent24[0][0], "https://d/offers")
 check24("offer card never pings", (_sent24[0][1]["allowed_mentions"], "content" in _sent24[0][1]), ({"parse": []}, False))
-check24("offer card is labelled 'Send an offer'", _sent24[0][1]["embeds"][0]["author"]["name"].startswith("🟡 Send an offer"), True)
+check24("offers-lane card is labelled to match its channel (🟢 #deals, 1 Dec)", _sent24[0][1]["embeds"][0]["author"]["name"].startswith("🟢 Deal: send an offer"), True)
 s.requests.post = _keep24[0]; os.environ.clear(); os.environ.update(_keep24[1])
 print(f"#send-an-offer: {sum(R24)}/{len(R24)} passed")
 
@@ -1082,3 +1082,20 @@ c = s.triage(CATS["xboxsx"], item("Microsoft Xbox Series X Home Console Black wi
 check36("real listing: shown £414.70 (incl. £14.70 fee) + £10 post = £424.70 all-in, not £439.69", (c["all_in"], c["fee"]), (424.7, 14.7))
 check36("included fee matches eBay's page on £537.10 (fee £17.10)", s.included_fee(537.10), 17.1)
 print(f"Fee fix: {sum(R36)}/{len(R36)} passed")
+
+# --- 37. Labels match channels + business/private seller tag (1 Dec 2026) ---
+R37 = []
+def check37(name, got, want):
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   got={got!r} want={want!r}"))
+    R37.append(ok)
+check37("no card in 🔴 #hot-deals says 'Send an offer' on its own", all(not v[0].startswith("🟡") for k, v in s.STYLE.items() if k not in ("SMALL",)), True)
+check37("offers lane label is green 🟢 Deal", s.STYLE["LANE"][0].startswith("🟢 Deal"), True)
+check37("small lane label is yellow 🟡", s.STYLE["SMALL"][0].startswith("🟡"), True)
+_d = details(); _d["seller"] = {"sellerAccountType": "BUSINESS"}
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
+check37("business seller tagged", "🏢 BUSINESS SELLER" in (r["notes"] or ""), True)
+_d = details(); _d["seller"] = {"sellerAccountType": "INDIVIDUAL"}
+r = run("ps5", item("Sony PS5 Slim Disc Edition console with controller", 380, fb=200), _d)
+check37("private seller tagged", "👤 PRIVATE SELLER" in (r["notes"] or ""), True)
+print(f"Labels + seller type: {sum(R37)}/{len(R37)} passed")

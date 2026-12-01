@@ -450,15 +450,15 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const rank: Record<string, number> = { HOT: 0, SOLID: 1 };
   const deals = items.filter((x) => L.forDeals(C, x.row)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
   const offers = items.filter((x) => L.forOffers(C, x.row)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
-  const posted = new Map<Any, { url: string; msg: string | null; offers: boolean }>();
+  const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; small: boolean }>();
   for (const [list, isOffer] of [[deals, false], [offers, true]] as [Any[], boolean][]) {
     for (const x of list) {
       const row = { ...(savedBy.get(x.row.item_id) ?? {}), ...x.row };
       if (!done.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
-      const { payload } = L.alertPayload(C, row, isOffer);
       const small = !!R.hooks.small && L.isSmall(C, row);   // 3rd lane: silent, no @everyone
+      const { payload } = L.alertPayload(C, row, isOffer, new Date(), small);
       if (small) { delete payload.content; payload.allowed_mentions = { parse: [] }; payload.flags = 4096; }
-      LOG.push(small ? `🟢 ${L.short(row)}: smaller flip, posting to #small-flips` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟡 ${L.short(row)}: posting to #send-an-offer` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
+      LOG.push(small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
         : `✅ ${L.short(row)}: DEAL, posting`) + (done.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
       R.notable = true;
       if (!R.post) continue;
@@ -466,7 +466,7 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
       if (!url) { LOG.push(`⚠️ no webhook for ${isOffer ? "#send-an-offer" : "#deals"}`); continue; }
       try {
         const msg = await postHook(url, payload);
-        posted.set(x, { url, msg, offers: isOffer });
+        posted.set(x, { url, msg, offers: isOffer, small });
         await sb(`${R.table}?item_id=eq.${encodeURIComponent(row.item_id)}`, { method: "PATCH", body: JSON.stringify({ posted_at: new Date().toISOString(), discord_msg_id: msg ? (small ? `small:${msg}` : isOffer ? `offers:${msg}` : msg) : null, live_checks: 0 }) });
       } catch (e) {
         LOG.push(`⚠️ Discord alert failed (${(e as Error).message}), will retry next run`);
@@ -487,7 +487,7 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
     LOG.push(x.row.ai_verdict === "no" ? `🤖❌ ${L.short(x.row)}: AI said no after posting (${x.row.ai_reason || "no reason"}), card marked` : `🤖 ${L.short(x.row)}: AI ${x.row.ai_verdict} (${x.row.ai_model || "-"}), card updated`);
     const p = posted.get(x);
     if (!p?.msg) return;
-    const { payload } = L.alertPayload(C, x.row, p.offers);
+    const { payload } = L.alertPayload(C, x.row, p.offers, new Date(), p.small);
     if (x.row.ai_verdict === "no") {
       const e = payload.embeds[0];
       e.color = 0x808080;

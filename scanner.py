@@ -414,6 +414,9 @@ def score(cat: dict, cand: dict, details: dict | None) -> dict | None:
     # (25 Nov, testers' feedback: notes were too long. Dropped: the buyer-fee line (it's already in the all-in price),
     # "No returns accepted" and "Listed above target, offer £x" (the offer is already shown under the price).)
     tags = []
+    acct = ((details or {}).get("seller") or {}).get("sellerAccountType")
+    if acct:                                                   # 1 Dec testers' ask: show business vs private seller
+        tags.append("🏢 BUSINESS SELLER" if acct == "BUSINESS" else "👤 PRIVATE SELLER")
     fb, pct = cand["seller_feedback"], cand["seller_pct"]
     trusted = fb >= CONFIG["trusted_min_feedback"] and pct >= CONFIG["trusted_min_pct"]
     if fb < 10:
@@ -1070,12 +1073,14 @@ def report_usage() -> None:
 
 # ---------- Discord ----------
 
-STYLE = {
-    "HOT":         ("🔥 HOT DEAL: buy fast", 0xE74C3C),
-    "GEM":         ("💎 Hidden gem", 0x9B59B6),
-    "DEAL":        ("🟢 Deal", 0x2ECC71),
-    "OFFER":       ("🟡 Send an offer", 0xF1C40F),
-    "UNCONFIRMED": ("❓ Unconfirmed: check photos", 0x95A5A6),
+STYLE = {                                                      # 1 Dec: labels match the channel each card lands in
+    "HOT":         ("🔥 HOT DEAL: buy fast", 0xE74C3C),            # 🔴 #hot-deals
+    "GEM":         ("💎 Hidden gem", 0x9B59B6),                   # 🔴 #hot-deals
+    "DEAL":        ("🔴 Good deal", 0xE67E22),                    # 🔴 #hot-deals
+    "OFFER":       ("🔴 Good deal: send an offer", 0xE67E22),     # 🔴 #hot-deals (just over target, offer suggested)
+    "UNCONFIRMED": ("❓ Unconfirmed: check photos", 0x95A5A6),    # 🔴 #hot-deals
+    "LANE":        ("🟢 Deal: send an offer", 0x2ECC71),          # 🟢 #deals (the offers lane)
+    "SMALL":       ("🟡 Smaller flip: send an offer", 0xF1C40F),  # 🟡 #send-an-offer (eased-margin lane)
 }
 
 
@@ -1166,7 +1171,7 @@ def mark_run_finished() -> None:
 
 
 def discord_alert(row: dict, offers: bool = False) -> str | None:
-    key = ("OFFER" if offers else "HOT" if row["rating"] == "HOT" else
+    key = ("LANE" if offers else "HOT" if row["rating"] == "HOT" else
            "UNCONFIRMED" if row["lane"] == "UNCONFIRMED" else
            "GEM" if row["lane"] == "GEM" else row["verdict"])
     label, colour = STYLE[key]

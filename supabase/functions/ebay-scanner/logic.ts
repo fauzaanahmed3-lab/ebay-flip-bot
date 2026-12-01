@@ -329,6 +329,8 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   if (offerLane) need = cat.offer_channel.min_safe_profit;
 
   const tags: string[] = [];
+  const acct = details?.seller?.sellerAccountType;
+  if (acct) tags.push(acct === "BUSINESS" ? "🏢 BUSINESS SELLER" : "👤 PRIVATE SELLER");   // 1 Dec testers' ask
   const fb = cand.seller_feedback, pct = cand.seller_pct;
   const trusted = fb >= C.trusted_min_feedback && pct >= C.trusted_min_pct;
   if (fb < 10) tags.push(`LOW FB (${fb})`);
@@ -484,8 +486,10 @@ export function screenPrompt(part: [Any, Any][]): string {
 
 // ---------- Discord cards ----------
 const STYLE: Record<string, [string, number]> = {
-  HOT: ["🔥 HOT DEAL: buy fast", 0xE74C3C], GEM: ["💎 Hidden gem", 0x9B59B6], DEAL: ["🟢 Deal", 0x2ECC71],
-  OFFER: ["🟡 Send an offer", 0xF1C40F], UNCONFIRMED: ["❓ Unconfirmed: check photos", 0x95A5A6],
+  // 1 Dec: labels match the channel each card lands in (🔴 #hot-deals · 🟢 #deals · 🟡 #send-an-offer)
+  HOT: ["🔥 HOT DEAL: buy fast", 0xE74C3C], GEM: ["💎 Hidden gem", 0x9B59B6], DEAL: ["🔴 Good deal", 0xE67E22],
+  OFFER: ["🔴 Good deal: send an offer", 0xE67E22], UNCONFIRMED: ["❓ Unconfirmed: check photos", 0x95A5A6],
+  LANE: ["🟢 Deal: send an offer", 0x2ECC71], SMALL: ["🟡 Smaller flip: send an offer", 0xF1C40F],
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function priceAge(checked: string | null | undefined, today: Date): [string, boolean] {
@@ -498,8 +502,8 @@ export function priceAge(checked: string | null | undefined, today: Date): [stri
 export function short(row: Any): string {
   return `${String(row.title ?? "").slice(0, 60)} · £${fmt0(Number(row.all_in || 0))}`;
 }
-export function alertPayload(C: Any, row: Any, offers = false, now = new Date()): { payload: Any; ping: boolean } {
-  const key = offers ? "OFFER" : row.rating === "HOT" ? "HOT" : row.lane === "UNCONFIRMED" ? "UNCONFIRMED" : row.lane === "GEM" ? "GEM" : row.verdict;
+export function alertPayload(C: Any, row: Any, offers = false, now = new Date(), small = false): { payload: Any; ping: boolean } {
+  const key = small ? "SMALL" : offers ? "LANE" : row.rating === "HOT" ? "HOT" : row.lane === "UNCONFIRMED" ? "UNCONFIRMED" : row.lane === "GEM" ? "GEM" : row.verdict;
   const [label, colour] = STYLE[key];
   let priceLine = `£${Number(row.all_in).toFixed(2)} all-in (target £${fmt0(row.buy_target)})`;
   if (row.suggested_offer) priceLine += `\n**Offer £${row.suggested_offer}** + postage`;
