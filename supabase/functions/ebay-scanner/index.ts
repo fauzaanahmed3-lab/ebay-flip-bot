@@ -668,7 +668,9 @@ async function slowScan(R: Run, kind: "auction" | "offer") {
   for (const f of fresh.slice(0, 15)) {
     const { cat, cand, it, model, target } = f;
     const ship = Number(cand.shipping || 0);
-    const sugg = Math.trunc(target - ship - L.buyerFee(target - ship));
+    const underTarget = kind === "offer" && cand.all_in <= target;
+    const sugg = underTarget ? Math.trunc((cand.all_in - ship) * 0.92)            // already cheap: offer ~8% under asking
+      : Math.trunc(target - ship - L.buyerFee(target - ship));
     const typical = model.typical ?? model.strong;
     const profitAt = (pay: number) => Math.round(L.netSale(typical) - cat.post_out - C.packaging_cost - pay);
     const endAt: string | null = it.itemEndDate ?? null;
@@ -684,8 +686,9 @@ async function slowScan(R: Run, kind: "auction" | "offer") {
       const ageD = it.itemCreationDate ? Math.floor((now.getTime() - Date.parse(it.itemCreationDate)) / 86400e3) : null;
       author = `⏳ OLD LISTING · BEST OFFER${ageD !== null ? ` · listed ${ageD} days ago` : ""} · ${model.name}`;
       fields.push({ name: "Asking", value: `£${Number(cand.all_in).toFixed(2)} incl. post`, inline: true });
-      fields.push({ name: "Offer", value: `**£${sugg}** + post (~£${profitAt(target)} profit if accepted)`, inline: true });
-      desc = `Unsold for a week+, so the seller may take less. If they counter, don't go above about £${sugg + 10}.`;
+      fields.push({ name: "Offer", value: `**£${sugg}** + post (~£${profitAt(underTarget ? sugg + ship : target)} profit if accepted)`, inline: true });
+      desc = underTarget ? `Already under our buy price (~£${profitAt(cand.all_in)} profit as listed): buy it, or try the offer first.`
+        : `Unsold for a week+, so the seller may take less. If they counter, don't go above about £${sugg + 10}.`;
     }
     fields.push({ name: "Seller", value: `${cand.seller_feedback} feedback · ${cand.seller_pct}%`, inline: true });
     const embed: Any = { author: { name: author.slice(0, 256) }, title: String(cand.title).slice(0, 256), url: cand.url, color: 0x3498DB,
