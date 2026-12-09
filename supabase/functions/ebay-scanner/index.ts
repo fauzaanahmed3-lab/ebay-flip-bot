@@ -89,11 +89,12 @@ async function aiCall(R: Run, models: string[], parts: Any[], maxTokens: number,
     if (pass === 1) { if (!todo.length) break; await sleep(1500); }
     for (const model of todo) {
       const gemma = model.startsWith("gemma");
-      const body = { contents: [{ parts }], generationConfig: { temperature: 0, maxOutputTokens: maxTokens, ...(gemma ? {} : { responseMimeType: "application/json" }) } };
+      const thinker = !gemma && !model.includes("lite");   // Flash models "think" first: give them room + time (free tier: 20/day each)
+      const body = { contents: [{ parts }], generationConfig: { temperature: 0, maxOutputTokens: thinker ? Math.max(maxTokens, 2048) : maxTokens, ...(gemma ? {} : { responseMimeType: "application/json" }) } };
       let r: Response;
       try {
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(gemma ? Math.max(timeoutMs, 30000) : timeoutMs),   // Gemma = free backup, can be slower
+          method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(gemma || thinker ? Math.max(timeoutMs, 35000) : timeoutMs),   // Gemma / Flash can be slower (cards are already posted)
         });
       } catch { if (pass === 0) busy.push(model); continue; }
       if (r.status === 429) {
