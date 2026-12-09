@@ -66,7 +66,7 @@ check("steam deck £425 all-in needs £100", (r["required_profit"], r["profit"] 
 
 check("wrong eBay category rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, cat_name="Mobile Phone Cases")), None)
 check("foreign seller rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, country="CN")), None)
-check("brand-new seller (0 feedback) rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, fb=0)), None)
+check("poorly rated seller (90%) rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, fb=5, pct=90.0)), None)
 check("seller under 97% rejected", s.triage(CATS["sony"], item("Sony WH-1000XM6", 150, fb=400, pct=95.0)), None)
 r = run("sony", item("Sony WH-1000XM6", 150, fb=3), details(photos=1, returns=False))
 check("risky listing gets notes + CHECK rating",
@@ -341,7 +341,7 @@ def check13(name, got, want):
     R13.append(ok)
 s.WHY.clear()
 s.triage(CATS["ps5pro"], item("Sony PlayStation 5 Pro 2TB Console boxed", 2000, 0, fb=200))
-s.triage(CATS["ps5pro"], item("Sony PlayStation 5 Pro 2TB Console boxed", 760, 0, fb=0))
+s.triage(CATS["ps5pro"], item("Sony PlayStation 5 Pro 2TB Console boxed", 760, 0, fb=5, pct=90.0))
 check13("rejection reasons are counted", (s.WHY[("ps5pro", "too pricey")], s.WHY[("ps5pro", "weak seller")]), (1, 1))
 _sent = []
 s.requests.post = lambda url, **k: (_sent.append(k["json"]), _R(204))[1]
@@ -391,7 +391,7 @@ check15("console + VR bundle goes to the AI screen", len(s.SOFT), 1)
 s.SOFT.clear()
 check15("faulty stays a hard reject (no AI)", (s.triage(CATS["ps5"], item("PS5 Slim 825GB faulty", 200, 0, fb=200)), len(s.SOFT)), (None, 0))
 check15("overpriced never reaches the AI", (s.triage(CATS["ps5"], item("PS5 Slim missing box", 700, 0, fb=200)), len(s.SOFT)), (None, 0))
-check15("weak seller never reaches the AI", (s.triage(CATS["ps5"], item("PS5 Slim missing box", 380, 0, fb=0)), len(s.SOFT)), (None, 0))
+check15("weak seller never reaches the AI", (s.triage(CATS["ps5"], item("PS5 Slim missing box", 380, 0, fb=5, pct=90.0)), len(s.SOFT)), (None, 0))
 
 _os.environ["GEMINI_API_KEY"] = "test"
 def _screen_post(url, **k):
@@ -1129,3 +1129,23 @@ print(f"1 Dec post-first + scam + quest band: {sum(R38)}/{len(R38)} passed")
 _t = "Xbox 1X With Power Cable And 2 Games 1TB"
 print(("PASS" if all(s.triage(CATS[c], item(_t, 118, fb=50, offer=True)) is None for c in ("xboxsx", "xboxss")) else "FAIL") + " Xbox 1X is not a Series X or Series S")
 print(("PASS" if s.triage(CATS["xboxss"], item("Xbox One S 1TB console", 90, fb=50)) is None else "FAIL") + " Xbox One S 1TB is not a Series S")
+
+# --- 40. 0-feedback channel, checkout link, original Switch (9 Dec 2026) ---
+R40 = []
+def check40(name, got, want):
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   got={got!r} want={want!r}"))
+    R40.append(ok)
+r = run("ps5pro", item("Sony PS5 Pro 2TB console with controller", 600, fb=0), details())
+check40("0-feedback seller is no longer rejected", bool(r), True)
+check40("0-feedback deal -> 🆕 channel only", (r and s.for_zero(r), r and s.for_deals(r), r and s.for_offers(r), r and s.for_small(r)), (True, False, False, False))
+r2 = run("ps5pro", item("Sony PS5 Pro 2TB console with controller", 600, fb=200), details())
+check40("normal seller deal is not in the 🆕 channel", (s.for_zero(r2), s.for_deals(r2)), (False, True))
+s.CONFIG["zero_fb_lane"] = False
+check40("lane off -> 0-feedback rejected again", s.triage(CATS["ps5pro"], item("Sony PS5 Pro 2TB console with controller", 600, fb=0)), None)
+s.CONFIG["zero_fb_lane"] = True
+check40("checkout link uses the legacy item id", s.checkout_link({"item_id": "v1|123456789|0"}), "[⚡ Checkout](https://pay.ebay.co.uk/rxo?action=create&rypsvc=true&pagename=ryp&item=123456789&TransactionId=-1)")
+check40("no checkout link for odd ids", s.checkout_link({"item_id": "abc"}), "")
+check40("original Switch HAC-001 is not a Switch 2", s.triage(CATS["switch2"], item("Nintendo Switch HAC-001 Switch - 2 Controllers + Dock 32GB Blue Orange Console", 150, fb=50)), None)
+check40("Switch 2 still matches", bool(s.triage(CATS["switch2"], item("Nintendo Switch 2 console 256GB with Joy-Cons", 200, fb=50))), True)
+print(f"9 Dec zero-feedback + checkout: {sum(R40)}/{len(R40)} passed")

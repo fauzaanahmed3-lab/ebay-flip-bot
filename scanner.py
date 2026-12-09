@@ -268,7 +268,8 @@ def triage(cat: dict, item: dict) -> dict | None:
     seller = item.get("seller", {})
     fb = int(seller.get("feedbackScore", 0) or 0)
     pct = float(seller.get("feedbackPercentage", 0) or 0)
-    if fb < CONFIG["seller_min_feedback"] or pct < CONFIG["seller_min_pct"]:
+    zero_ok = bool(CONFIG.get("zero_fb_lane")) and fb == 0 and not cat.get("phone")   # 9 Dec: 0-feedback sellers -> own channel
+    if not zero_ok and (fb < CONFIG["seller_min_feedback"] or pct < CONFIG["seller_min_pct"]):
         return _no(cat["id"], "weak seller")                             # brand-new or poorly rated seller
     if cat.get("phone") and (fb < CONFIG["phone_rules"]["min_feedback"] or pct < CONFIG["phone_rules"]["min_pct"]):
         return _no(cat["id"], "weak seller")
@@ -1110,7 +1111,18 @@ STYLE = {                                                      # 1 Dec: labels m
     "UNCONFIRMED": ("❓ Unconfirmed: check photos", 0x95A5A6),    # 🔴 #hot-deals
     "LANE":        ("🟢 Deal: send an offer", 0x2ECC71),          # 🟢 #deals (the offers lane)
     "SMALL":       ("🟡 Smaller flip: send an offer", 0xF1C40F),  # 🟡 #send-an-offer (eased-margin lane)
+    "ZERO":        ("🆕 0-feedback seller deal", 0x3498DB),       # 🆕 #zero-feedback (9 Dec)
 }
+ZERO_NOTE = "⚠️ 0 FEEDBACK SELLER: higher scam risk. Pay ONLY through eBay checkout (Money Back Guarantee)."
+
+
+def checkout_link(row: dict) -> str:
+    """9 Dec: link straight to eBay's checkout page for this item (the buyer still presses Confirm themselves)."""
+    parts = str(row.get("item_id") or "").split("|")
+    legacy = parts[1] if len(parts) > 1 else parts[0]
+    if not legacy.isdigit():
+        return ""
+    return f"[⚡ Checkout](https://pay.ebay.co.uk/rxo?action=create&rypsvc=true&pagename=ryp&item={legacy}&TransactionId=-1)"
 
 
 def post_discord(payload: dict, daily: bool = False, url: str | None = None) -> str | None:
@@ -1224,9 +1236,9 @@ def discord_alert(row: dict, offers: bool = False) -> str | None:
         "footer": {"text": f"{row['category']} · {row['lane'].lower()} · rating {row['rating'].lower()}" + (f" · {checked}" if checked else "")},
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    badge = delivery_badge(row)
-    if badge:
-        embed["description"] = badge
+    desc = [x for x in (delivery_badge(row), checkout_link(row)) if x]
+    if desc:
+        embed["description"] = "\n".join(desc)
     if row.get("image_url"):
         embed["thumbnail"] = {"url": row["image_url"]}
     ping = not offers and (key == "HOT" or (row["verdict"] == "DEAL" and row["rating"] == "SOLID"))   # only good deals buzz your phone
@@ -1246,6 +1258,8 @@ def for_offers(row: dict) -> bool:
     alert of an offers_only category), and only with at least the lane's minimum profit at an AVERAGE resale price."""
     cat = CAT_BY_ID.get(row.get("category"), {})
     lane = cat.get("offer_channel")
+    if is_zero(row):
+        return False
     if not lane or row.get("verdict") not in ("DEAL", "OFFER") or row.get("status") in ("ai_rejected", "gone_before_post"):
         return False
     if row["verdict"] == "DEAL" and not cat.get("offers_only"):
@@ -1256,12 +1270,25 @@ def for_offers(row: dict) -> bool:
 def for_deals(row: dict) -> bool:
     """Goes to #deals (unchanged rules), except categories that only use #send-an-offer."""
     return (row.get("verdict") == "DEAL" and not quiet(row) and row.get("status") not in ("ai_rejected", "gone_before_post")
-            and not CAT_BY_ID.get(row.get("category"), {}).get("offers_only"))
+            and not CAT_BY_ID.get(row.get("category"), {}).get("offers_only") and not is_zero(row))
 
 
-def is_small(row: dict) -> bool:
+def is_zero(row: dict) -> bool:
+    """9 Dec: listings from sellers with 0 feedback never go to the normal channels (they have their own)."""
+    return bool(CONFIG.get("zero_fb_lane")) and row.get("seller_feedback") is not None and int(row.get("seller_feedback") or 0) == 0
+
+
+def for_zero(row: dict) -> bool:
+    """🆕 0-feedback channel: real deals (not offers / smaller flips) from sellers with 0 feedback. Pings."""
+    return (is_zero(row) and row.get("verdict") == "DEAL" and not quiet(row)
+            and row.get("status") not in ("ai_rejected", "gone_before_post") and not is_small(row, ignore_zero=True))
+
+
+def is_small(row: dict, ignore_zero: bool = False) -> bool:
     """3rd lane (#small-flips): weaker cards that only pass because of the 25 Nov eased margins. Never HOT."""
     lane = CONFIG.get("small_lane")
+    if not ignore_zero and is_zero(row):
+        return False
     if not lane or row.get("rating") == "HOT" or row.get("verdict") not in ("DEAL", "OFFER"):
         return False
     cat = CAT_BY_ID.get(row.get("category"), {})

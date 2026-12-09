@@ -184,6 +184,7 @@ async function markCardGone(R: Run, msgId: string | null, postedAt: string | nul
   let url = R.hooks.deals;
   if (msgId?.startsWith("offers:")) { url = R.hooks.offers; msgId = msgId.split(":", 2)[1]; }
   else if (msgId?.startsWith("small:")) { url = R.hooks.small; msgId = msgId.split(":", 2)[1]; }
+  else if (msgId?.startsWith("zero:")) { url = R.hooks.zero; msgId = msgId.split(":", 2)[1]; }
   if (!msgId || !url || !R.post) return;
   const mins = postedAt ? Math.round((Date.now() - Date.parse(postedAt)) / 60000) : null;
   const when = mins !== null && mins < 120 ? `Gone after ${mins} min` : "Gone";
@@ -309,6 +310,14 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
       return { rejects: [], rescued: [] };
     }
     R.screenLocked = true;
+    // 9 Dec: the screen is not urgent (filtered listings stay in the newest-200 sweep for hours), so run it at most
+    // every few minutes in one bigger batch instead of a tiny batch every 30 s: saves most of its Gemini calls
+    const every = C.edge?.ai_screen_every_min ?? 0;
+    if (every && R.write) {
+      const last = (await sb(`bot_state?select=value&key=eq.last_ai_screen`).catch(() => null))?.[0]?.value;
+      if (last && Date.now() - Date.parse(last) < every * 60000) return { rejects: [], rescued: [] };
+      await sb("bot_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ key: "last_ai_screen", value: new Date().toISOString() }) }).catch(() => {});
+    }
     const left = await aiAllowanceLeft(R, usedToday);
     if (left !== null && left <= (C.ai_reserve_for_checks ?? 0)) {
       LOG.push(`🤖 AI screen paused: ${left} AI calls left today are kept for photo checks (${todo.length} filtered listing(s) skipped)`);
@@ -382,7 +391,7 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
         results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected" });
         return;
       }
-      if (L.forDeals(C, row) || L.forOffers(C, row) || (R.hooks.small && L.forSmall(C, row))) toPost.push({ cat, row, details });
+      if (L.forDeals(C, row) || L.forOffers(C, row) || (R.hooks.small && L.forSmall(C, row)) || L.forZero(C, row)) toPost.push({ cat, row, details });
       else if (row.verdict === "DEAL") LOG.push(`🔇 ${L.short(row)}: deal but thin margin, saved not posted`);
       else LOG.push(`🟡 ${L.short(row)}: above target (offer zone), saved not posted`);
       results.push(row);
@@ -452,24 +461,26 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const smalls = items.filter(isSm);
   const deals = items.filter((x) => L.forDeals(C, x.row) && !isSm(x)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
   const offers = items.filter((x) => L.forOffers(C, x.row) && !isSm(x)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
-  const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; small: boolean }>();
-  for (const [list, isOffer] of [[deals, false], [offers, true], [smalls, false]] as [Any[], boolean][]) {
+  const zeros = items.filter((x) => L.forZero(C, x.row));   // 9 Dec: 🆕 0-feedback sellers, own channel, pings
+  const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; small: boolean; zero: boolean }>();
+  for (const [list, isOffer] of [[deals, false], [zeros, false], [offers, true], [smalls, false]] as [Any[], boolean][]) {
     for (const x of list) {
       const row = { ...(savedBy.get(x.row.item_id) ?? {}), ...x.row };
       if (!done.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
       const small = list === smalls;                        // 3rd lane: silent, no @everyone
-      const { payload } = L.alertPayload(C, row, isOffer, new Date(), small);
+      const zero = list === zeros;
+      const { payload } = L.alertPayload(C, row, isOffer, new Date(), small, zero);
       if (small) { delete payload.content; payload.allowed_mentions = { parse: [] }; payload.flags = 4096; }
-      LOG.push(small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
+      LOG.push(zero ? `🆕 ${L.short(row)}: 0-feedback seller deal, posting to 🆕 channel` : small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
         : `✅ ${L.short(row)}: DEAL, posting`) + (done.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
       R.notable = true;
       if (!R.post) continue;
-      const url = small ? R.hooks.small : isOffer ? R.hooks.offers : R.hooks.deals;
-      if (!url) { LOG.push(`⚠️ no webhook for ${isOffer ? "#send-an-offer" : "#deals"}`); continue; }
+      const url = zero ? R.hooks.zero : small ? R.hooks.small : isOffer ? R.hooks.offers : R.hooks.deals;
+      if (!url) { LOG.push(`⚠️ no webhook for ${zero ? "🆕 0-feedback" : isOffer ? "#send-an-offer" : "#deals"}`); continue; }
       try {
         const msg = await postHook(url, payload);
-        posted.set(x, { url, msg, offers: isOffer, small });
-        await sb(`${R.table}?item_id=eq.${encodeURIComponent(row.item_id)}`, { method: "PATCH", body: JSON.stringify({ posted_at: new Date().toISOString(), discord_msg_id: msg ? (small ? `small:${msg}` : isOffer ? `offers:${msg}` : msg) : null, live_checks: 0 }) });
+        posted.set(x, { url, msg, offers: isOffer, small, zero });
+        await sb(`${R.table}?item_id=eq.${encodeURIComponent(row.item_id)}`, { method: "PATCH", body: JSON.stringify({ posted_at: new Date().toISOString(), discord_msg_id: msg ? (zero ? `zero:${msg}` : small ? `small:${msg}` : isOffer ? `offers:${msg}` : msg) : null, live_checks: 0 }) });
       } catch (e) {
         LOG.push(`⚠️ Discord alert failed (${(e as Error).message}), will retry next run`);
         await sb(`${R.table}?item_id=eq.${encodeURIComponent(row.item_id)}`, { method: "PATCH", body: JSON.stringify({ status: "retry" }) }).catch(() => {});
@@ -489,7 +500,7 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
     LOG.push(x.row.ai_verdict === "no" ? `🤖❌ ${L.short(x.row)}: AI said no after posting (${x.row.ai_reason || "no reason"}), card marked` : `🤖 ${L.short(x.row)}: AI ${x.row.ai_verdict} (${x.row.ai_model || "-"}), card updated`);
     const p = posted.get(x);
     if (!p?.msg) return;
-    const { payload } = L.alertPayload(C, x.row, p.offers, new Date(), p.small);
+    const { payload } = L.alertPayload(C, x.row, p.offers, new Date(), p.small, p.zero);
     if (x.row.ai_verdict === "no") {
       const e = payload.embeds[0];
       e.color = 0x808080;

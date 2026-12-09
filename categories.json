@@ -610,8 +610,8 @@
       "ai_hint": "Nintendo Switch 2 console (NOT Switch OLED, Lite or the original Switch).",
       "must_have": "\\bswitch\\b",
       "prices_checked": "2026-12-01",
-      "must_not": "\\b(oled|lite)\\b|\\bswitch ?1\\b|\\bv2\\b",
-      "must_not_unless": "\\bswitch ?2\\b"
+      "must_not": "\\b(oled|lite)\\b|\\bswitch ?1\\b|\\bv2\\b|\\bhac-?00[12]\\b|\\b32 ?gb\\b",
+      "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))"
     },
     {
       "id": "osmo3",
@@ -1097,7 +1097,7 @@
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite"
   ],
-  "ai_reserve_for_checks": 250,
+  "ai_reserve_for_checks": 400,
   "edge": {
     "_note": "Used only by the Supabase scanner (supabase/functions/ebay-scanner). scanner.py ignores it.",
     "fast_sweep_sec": 30,
@@ -1111,6 +1111,8 @@
     "ai_models": [
       "gemini-3.1-flash-lite",
       "gemini-3.5-flash-lite"
-    ]
-  }
+    ],
+    "ai_screen_every_min": 5
+  },
+  "zero_fb_lane": true
 }
