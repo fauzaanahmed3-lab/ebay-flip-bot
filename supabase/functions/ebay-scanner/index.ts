@@ -184,7 +184,7 @@ async function markCardGone(R: Run, msgId: string | null, postedAt: string | nul
   let url = R.hooks.deals;
   if (msgId?.startsWith("offers:")) { url = R.hooks.offers; msgId = msgId.split(":", 2)[1]; }
   else if (msgId?.startsWith("small:")) { url = R.hooks.small; msgId = msgId.split(":", 2)[1]; }
-  else if (msgId?.startsWith("zero:")) { url = R.hooks.zero; msgId = msgId.split(":", 2)[1]; }
+  else if (msgId?.startsWith("zero:")) { url = R.hooks.zero ?? R.hooks.deals; msgId = msgId.split(":", 2)[1]; }
   if (!msgId || !url || !R.post) return;
   const mins = postedAt ? Math.round((Date.now() - Date.parse(postedAt)) / 60000) : null;
   const when = mins !== null && mins < 120 ? `Gone after ${mins} min` : "Gone";
@@ -475,7 +475,7 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
         : `✅ ${L.short(row)}: DEAL, posting`) + (done.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
       R.notable = true;
       if (!R.post) continue;
-      const url = zero ? R.hooks.zero : small ? R.hooks.small : isOffer ? R.hooks.offers : R.hooks.deals;
+      const url = zero ? (R.hooks.zero ?? R.hooks.deals) : small ? R.hooks.small : isOffer ? R.hooks.offers : R.hooks.deals;
       if (!url) { LOG.push(`⚠️ no webhook for ${zero ? "🆕 0-feedback" : isOffer ? "#send-an-offer" : "#deals"}`); continue; }
       try {
         const msg = await postHook(url, payload);
