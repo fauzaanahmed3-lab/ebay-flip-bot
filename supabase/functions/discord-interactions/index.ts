@@ -21,7 +21,7 @@ async function sb(path: string, init: RequestInit = {}): Promise<Any> {
 }
 let STATE: Record<string, string> | null = null;
 async function state(): Promise<Record<string, string>> {
-  if (STATE) return STATE;
+  if (STATE?.discord_public_key && STATE?.discord_app_id) return STATE;   // keep re-reading until the app is set up
   const rows = await sb("bot_state?select=key,value&key=in.(discord_public_key,discord_app_id,tracker_cfg)") ?? [];
   STATE = Object.fromEntries(rows.map((r: Any) => [r.key, r.value]));
   return STATE;
