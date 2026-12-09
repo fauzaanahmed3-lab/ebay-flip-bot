@@ -160,6 +160,27 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
   return reply("Unknown command.");
 }
 
+// Weekly "who owes what" for the owner (🔒 bot-logs), run by pg_cron on Monday mornings.
+async function weekly(): Promise<Any> {
+  const cfg = JSON.parse((await state()).tracker_cfg ?? "{}");
+  const pct = Number(cfg.pct ?? 15);
+  const deals = await sb("tracked_deals?select=user_id,username,owed,profit,sold,sold_at") ?? [];
+  const pays = await sb("tracker_payments?select=user_id,amount") ?? [];
+  if (!deals.length) return { ok: true, posted: false, why: "no deals logged yet" };
+  const weekAgo = Date.now() - 7 * 86400000;
+  const by = new Map<string, Any>();
+  for (const d of deals) {
+    const e = by.get(d.user_id) ?? { name: d.username, owed: 0, paid: 0, week: 0, open: 0 };
+    if (d.sold === null) e.open++; else { e.owed += Number(d.owed); if (Date.parse(d.sold_at) >= weekAgo) e.week += Number(d.owed); }
+    by.set(d.user_id, e);
+  }
+  for (const p of pays) { const e = by.get(p.user_id); if (e) e.paid += Number(p.amount); }
+  const rows = [...by.values()].sort((a, b) => (b.owed - b.paid) - (a.owed - a.paid));
+  const total = rows.reduce((s, e) => s + Math.max(e.owed - e.paid, 0), 0);
+  await ownerLog(`**Weekly ${pct}% summary**\n` + rows.map((e) => `**${e.name}**: ${gbp(e.week)} this week · **due ${gbp(Math.max(e.owed - e.paid, 0))}** · ${e.open} unsold`).join("\n") + `\n**Total due: ${gbp(total)}**`);
+  return { ok: true, posted: true };
+}
+
 async function register(): Promise<Any> {
   const st = await state();
   if (!TOKEN) return { ok: false, why: "DISCORD_BOT_TOKEN secret not set yet" };
@@ -176,6 +197,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "GET" || url.searchParams.get("mode")) {
     const mode = url.searchParams.get("mode");
     if (mode === "register") return json(await register());
+    if (mode === "weekly") return json(await weekly().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "setup") return json(await setup().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "health") {
       const st = await state();
