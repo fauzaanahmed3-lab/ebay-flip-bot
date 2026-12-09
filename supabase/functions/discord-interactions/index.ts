@@ -48,13 +48,40 @@ export const COMMANDS = [
     { type: 10, name: "amount", description: "How much (£)", required: true, min_value: 0 } ] },
 ];
 
+// the owner's copy of every entry goes to 🔒 bot-logs (owner-only) through the existing Vault webhook
 async function ownerLog(text: string) {
-  const cfg = JSON.parse((await state()).tracker_cfg ?? "{}");
-  if (!TOKEN || !cfg.owner_channel) return;
-  await fetch(`${DISCORD}/channels/${cfg.owner_channel}/messages`, {
-    method: "POST", headers: { Authorization: `Bot ${TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ content: text.slice(0, 1990), allowed_mentions: { parse: [] }, flags: 4096 }),
+  const hooks = await sb("rpc/scanner_hooks", { method: "POST", body: "{}" }).catch(() => null);
+  if (!hooks?.logs) return;
+  await fetch(hooks.logs, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "Flip Tracker", content: ("🔎 " + text).slice(0, 1990), allowed_mentions: { parse: [] }, flags: 4096 }),
   }).then((r) => r.body?.cancel()).catch(() => {});
+}
+const setState = (key: string, value: string) => sb("bot_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ key, value }) });
+const PERMS = "268520448";   // view channels, send messages, embed links, read history, manage roles
+
+// One-time setup, run by pg_cron every few minutes until it succeeds. Needs only the bot token (Edge secret):
+// reads the app's id + public key, points Discord's interactions at this function, registers the commands,
+// and posts the "add the bot to the server" link to 🔒 bot-logs.
+async function setup(): Promise<Any> {
+  if (!TOKEN) return { ok: false, why: "DISCORD_BOT_TOKEN secret not set yet" };
+  const H = { Authorization: `Bot ${TOKEN}`, "Content-Type": "application/json" };
+  const me = await fetch(`${DISCORD}/applications/@me`, { headers: H });
+  if (!me.ok) return { ok: false, step: "read app", status: me.status, body: (await me.text()).slice(0, 200) };
+  const app = await me.json();
+  await setState("discord_app_id", app.id);
+  await setState("discord_public_key", app.verify_key);
+  STATE = null;
+  const url = `${SB_URL}/functions/v1/discord-interactions`;
+  if (app.interactions_endpoint_url !== url) {
+    const r = await fetch(`${DISCORD}/applications/@me`, { method: "PATCH", headers: H, body: JSON.stringify({ interactions_endpoint_url: url, description: "Log your flips privately: /bought, /sold, /mydeals" }) });
+    if (!r.ok) return { ok: false, step: "set endpoint", status: r.status, body: (await r.text()).slice(0, 300) };
+  }
+  const reg = await register();
+  if (!reg.ok) return { ok: false, step: "register commands", ...reg };
+  const invite = `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=${PERMS}&guild_id=1567311167477518338&disable_guild_select=true`;
+  await ownerLog(`**Flip Tracker is set up.** Last step: click this link and press **Authorize** to add it to the server:\n${invite}`);
+  await setState("discord_setup_done", new Date().toISOString());
+  return { ok: true, app: app.id, invite };
 }
 async function balance(userId: string): Promise<[number, number]> {
   const owed = (await sb(`tracked_deals?select=owed&user_id=eq.${userId}&owed=not.is.null`) ?? []).reduce((s: number, r: Any) => s + Number(r.owed), 0);
@@ -149,6 +176,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "GET" || url.searchParams.get("mode")) {
     const mode = url.searchParams.get("mode");
     if (mode === "register") return json(await register());
+    if (mode === "setup") return json(await setup().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "health") {
       const st = await state();
       return json({ ok: true, public_key: !!st.discord_public_key, app_id: !!st.discord_app_id, token: !!TOKEN });
