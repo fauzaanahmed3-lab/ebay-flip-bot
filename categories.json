@@ -1095,7 +1095,8 @@
   ],
   "ai_screen_models": [
     "gemini-3.1-flash-lite",
-    "gemini-3.5-flash-lite"
+    "gemini-3.5-flash-lite",
+    "gemma-4-26b-a4b-it"
   ],
   "ai_reserve_for_checks": 400,
   "edge": {
@@ -1110,7 +1111,8 @@
     "ai_wait_ms": 0,
     "ai_models": [
       "gemini-3.1-flash-lite",
-      "gemini-3.5-flash-lite"
+      "gemini-3.5-flash-lite",
+      "gemma-4-26b-a4b-it"
     ],
     "ai_screen_every_min": 5
   },

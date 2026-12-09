@@ -93,7 +93,7 @@ async function aiCall(R: Run, models: string[], parts: Any[], maxTokens: number,
       let r: Response;
       try {
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
+          method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(gemma ? Math.max(timeoutMs, 30000) : timeoutMs),   // Gemma = free backup, can be slower
         });
       } catch { if (pass === 0) busy.push(model); continue; }
       if (r.status === 429) {
