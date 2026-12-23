@@ -279,7 +279,8 @@ Fields:
 - "catches": short list, only if true: "needs code", "in-store only", "membership needed", "account specific", "limited stock", "ships from China", "China ROM", "pre-order", "cashback claim", "marketplace seller"
 - "ebay_query": 2-6 words to find this exact model on eBay UK (brand + model + key spec, no colour)
 - "must": 1-3 short lowercase tokens that a correct eBay title must contain. Use the distinctive model name/number people actually write in eBay titles (e.g. ["xm5"], ["poco","f7","pro"], ["rtx","5070"]), never generic words like sizes, "4k", "wireless" or long manufacturer part codes
-- "not": up to 4 lowercase tokens meaning a DIFFERENT model (e.g. ["xm4","xm6"] or ["lite","ultra"])
+  For RAM kits and SSDs buyers care about size and type, not the brand's product line: ebay_query like "32GB DDR5 6000 kit" with must ["32gb","ddr5"], or "2TB NVMe Gen4 SSD" with must ["2tb","nvme"]
+- "not": up to 4 lowercase tokens meaning a DIFFERENT model (e.g. ["xm4","xm6"] or ["lite","ultra"]; for desktop RAM ["sodimm","laptop","64gb"])
 - "rrp": its normal UK shop price in £ right now (number). Use a "was" price from the text if there is one. Memory, SSD, graphics card and console prices rose a lot in 2026, so if you only know an old price give 0
 - "kind": "tech", "lego", "home", "tools", "toys" or "other"
 - "size": parcel size "small" (phone, earbuds, watch, SSD), "medium" (headphones, handheld, tablet, camera), "large" (console, laptop, GPU), "xl" (monitor, TV)

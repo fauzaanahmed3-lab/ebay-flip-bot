@@ -3,7 +3,9 @@
 // Discord calls this function directly (verify_jwt false); every request is checked with the app's PUBLIC key.
 // Settings live in bot_state: discord_public_key, discord_app_id, tracker_cfg {"pct":15,"owner_channel":"<id>"}.
 // The bot token (only needed to register the commands and post to the owner channel) is the Edge secret DISCORD_BOT_TOKEN.
+// 23 Dec 2026: ping buttons (🔔 choose-your-pings: each button adds/removes a role) and /check (what does it sell for, max to pay).
 import nacl from "https://esm.sh/tweetnacl@1.0.3";
+import CONFIG_FILE from "../../../categories.json" with { type: "json" };   // console prices, same file the scanner uses
 
 type Any = any; // deno-lint-ignore no-explicit-any
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -42,6 +44,10 @@ export const COMMANDS = [
     { type: 10, name: "price", description: "What it sold for (£)", required: true, min_value: 0 },
     { type: 10, name: "costs", description: "Your selling costs: postage, packaging, fees (£). Leave empty if none", required: false, min_value: 0 } ] },
   { name: "mydeals", description: "See your logged deals and what you owe (only you can see this)" },
+  { name: "check", description: "What does it sell for, and what's the most I should pay? (only you can see this)", options: [
+    { type: 3, name: "item", description: "e.g. Quest 3 512GB, PS5 Slim Disc, Sony XM5", required: true, max_length: 80 },
+    { type: 10, name: "price", description: "The price you've been offered (£), to see your profit", required: false, min_value: 0 } ] },
+  { name: "pings", description: "Choose which alerts ping you (only you can see this)" },
   { name: "owed", description: "Owner only: what everyone owes" },
   { name: "paid", description: "Owner only: record a payment from a member", options: [
     { type: 6, name: "member", description: "Who paid", required: true },
@@ -89,7 +95,65 @@ async function balance(userId: string): Promise<[number, number]> {
   return [owed, paid];
 }
 
+// ---------- ping roles ----------
+const PINGS: [string, string, string][] = [   // key in bot_state ping_roles, label, emoji
+  ["hot", "Hot eBay deals", "🔴"], ["risky", "Risky + collection", "🎲"], ["restocks", "Console restocks", "🎮"],
+  ["errors", "Price errors", "🎟️"], ["shop", "Shop deals (tech)", "🛒"], ["more", "LEGO, tools, home", "🛍️"]];
+async function pingRoles(): Promise<Record<string, string>> {
+  return JSON.parse((await sb("bot_state?select=value&key=eq.ping_roles"))?.[0]?.value ?? "{}");
+}
+function pingPanel(roles: Record<string, string>, mine: string[] = [], showState = false) {
+  const on = (k: string) => showState && mine.includes(roles[k]);
+  const btn = PINGS.filter(([k]) => roles[k]).map(([k, label, emoji]) => ({ type: 2, style: on(k) ? 3 : 2, label: showState ? `${label}: ${on(k) ? "ON" : "OFF"}` : label, emoji: { name: emoji }, custom_id: `ping:${k}` }));
+  const rows = [];
+  for (let k = 0; k < btn.length; k += 3) rows.push({ type: 1, components: btn.slice(k, k + 3) });
+  return rows;
+}
+async function togglePing(i: Any): Promise<Response> {
+  const key = String(i.data.custom_id).slice(5), roles = await pingRoles(), role = roles[key], uid = i.member?.user?.id;
+  if (!role || !uid) return reply("⚠️ That ping isn't set up yet.");
+  const mine: string[] = i.member.roles ?? [], has = mine.includes(role);
+  const r = await fetch(`${DISCORD}/guilds/${i.guild_id}/members/${uid}/roles/${role}`, { method: has ? "DELETE" : "PUT", headers: { Authorization: `Bot ${TOKEN}` } });
+  await r.body?.cancel();
+  if (!r.ok) return reply(`⚠️ Discord wouldn't let me change that (error ${r.status}). Tell mori.`);
+  const now = has ? mine.filter((x) => x !== role) : [...mine, role];
+  const data = { content: "**Your pings** (tap to switch on or off)", components: pingPanel(roles, now, true), flags: EPHEMERAL };
+  // from the public panel: answer privately; from the private one: update it in place
+  const isPrivate = ((i.message?.flags ?? 0) & EPHEMERAL) === EPHEMERAL;
+  return json({ type: isPrivate ? 7 : 4, data });
+}
+
+// ---------- /check ----------
+const buyerFee = (p: number) => 0.10 + 0.07 * Math.min(p, 20) + 0.04 * Math.max(0, Math.min(p, 300) - 20) + 0.02 * Math.max(0, Math.min(p, 4000) - 300);
+const netSale = (shown: number) => { let p = shown; for (let k = 0; k < 4; k++) p = shown - buyerFee(p); return p; };
+const POUND = (n: number) => `£${Math.round(n)}`;
+async function check(q0: string, price: number | null): Promise<string> {
+  const q = q0.toLowerCase().replace(/[-_]/g, " ").replace(/(\d) (gb|tb)\b/g, "$1$2").replace(/\bxm (\d)/g, "xm$1").replace(/\s+/g, " ").trim();
+  const lines: string[] = [];
+  const row = (name: string, sell: number, post: number, note: string) => {
+    const keep = netSale(sell) - post - 1, max = keep - Math.max(20, sell * 0.12);
+    lines.push(`**${name}** sells for ~${POUND(sell)} ${note}\nAfter fees and postage you keep ~${POUND(keep)}. Try to pay **${POUND(max)} or less**.` +
+      (price !== null ? `\nAt ${POUND(price)}: **${keep - price >= 0 ? "~" + POUND(keep - price) + " profit" : "~" + POUND(price - keep) + " LOSS"}** ${keep - price >= Math.max(20, sell * 0.12) ? "✅" : keep - price > 0 ? "🟡 thin" : "❌"}` : ""));
+  };
+  for (const c of (CONFIG_FILE as Any).categories.filter((c: Any) => c.enabled)) {
+    if (c.must_have && !new RegExp(c.must_have).test(q)) continue;
+    if (c.id === "ps5" && /\bpro\b/.test(q)) continue;
+    const m = c.models.find((m: Any) => new RegExp(m.match).test(q));
+    if (m && !new RegExp((c.wrong ?? []).slice(0, 4).join("|") || "(?!)").test(q)) row(`Used ${m.name}`, m.typical ?? m.strong, c.post_out, `(average sold price, checked ${c.prices_checked})`);
+  }
+  if (lines.length < 2) {
+    const words = q.replace(/[^a-z0-9 ]/g, "").split(" ").filter((w) => w.length > 1 && !["the", "and", "with", "used", "new"].includes(w)).slice(0, 6);
+    if (words.length) {
+      const rows = await sb(`price_book?select=product,query,condition,resale,n,checked_at&n=gte.5&resale=gt.0&${words.map((w) => `query=ilike.*${encodeURIComponent(w)}*`).join("&")}&order=n.desc&limit=3`) ?? [];
+      for (const r of rows) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
+    }
+  }
+  const link = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(q0)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1`;
+  return (lines.length ? lines.slice(0, 3).join("\n\n") : `I don't have a saved price for **${q0}** yet.`) + `\n\n[See real sold prices on eBay](<${link}>)`;
+}
+
 async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
+  if (i.type === 3 && String(i.data?.custom_id ?? "").startsWith("ping:")) return await togglePing(i);
   const cfg = JSON.parse((await state()).tracker_cfg ?? "{}");
   const pct = Number(cfg.pct ?? 15);
   const user = i.member?.user ?? i.user ?? {};
@@ -102,6 +166,8 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
     return json({ type: 8, data: { choices: rows.filter((r: Any) => !typed || r.item.toLowerCase().includes(typed) || String(r.id) === typed)
       .map((r: Any) => ({ name: `#${r.id} ${r.item} (paid ${gbp(r.bought)})`.slice(0, 100), value: r.id })) } });
   }
+  if (cmd === "check") { const p = opt(i, "price"); return reply(await check(String(opt(i, "item") ?? ""), p === undefined ? null : Number(p))); }
+  if (cmd === "pings") return json({ type: 4, data: { content: "**Your pings** (tap to switch on or off)", components: pingPanel(await pingRoles(), i.member?.roles ?? [], true), flags: EPHEMERAL } });
   if (cmd === "bought") {
     const item = String(opt(i, "item")).trim(), price = Number(opt(i, "price"));
     const [row] = await sb("tracked_deals", { method: "POST", headers: { Prefer: "return=representation" },
@@ -198,6 +264,7 @@ Deno.serve(async (req: Request) => {
     const mode = url.searchParams.get("mode");
     if (mode === "register") return json(await register());
     if (mode === "weekly") return json(await weekly().catch((e) => ({ ok: false, error: (e as Error).message })));
+    if (mode === "check") return json({ text: await check(url.searchParams.get("item") ?? "", url.searchParams.get("price") ? Number(url.searchParams.get("price")) : null) });
     if (mode === "setup") return json(await setup().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "health") {
       const st = await state();
