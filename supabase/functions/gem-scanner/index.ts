@@ -139,7 +139,7 @@ async function auctions(token: string, gems: Gem[], ch: string | undefined, quie
   }));
   good.sort((a, b) => Date.parse(a.i.itemEndDate) - Date.parse(b.i.itemEndDate));
   const lines = good.slice(0, 10).map((f) => `<t:${Math.floor(Date.parse(f.i.itemEndDate) / 1000)}:t> · [${String(f.i.title).slice(0, 62).replace(/[\[\]]/g, "")}](${f.i.itemWebUrl?.split("?")[0]})\nnow £${Math.round(f.bid)}${f.bids ? ` (${f.bids} bid${f.bids > 1 ? "s" : ""})` : ""}${f.ship ? ` + £${Math.round(f.ship)} post` : ""} · **bid up to £${f.max}** · sells ~£${f.g.typical}`);
-  if (lines.length && ch && !quiet) await post(ch, { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{ title: "🔨 Ending in the next 45 minutes", color: 0xE67E22, description: lines.join("\n\n").slice(0, 4000), footer: { text: "Put your top bid in once, in the last 10 seconds. If it goes over, walk away." }, timestamp: new Date().toISOString() }] }, log);
+  if (lines.length && ch && !quiet) await post(ch, { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{ title: "🔨 Auctions ending soon (next 80 minutes)", color: 0xE67E22, description: lines.join("\n\n").slice(0, 4000), footer: { text: "Put your top bid in once, in the last 10 seconds. If it goes over, walk away." }, timestamp: new Date().toISOString() }] }, log);
   return { checked: seenN, matched: found.length, looked_at: fresh.length, good: lines, rejected: no.slice(0, 12) };
 }
 
