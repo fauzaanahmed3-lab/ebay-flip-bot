@@ -75,6 +75,8 @@ const CFG = {
   restockPing: 30,            // ping a console restock when private profit is at least this
   moreMin: 35,                // non-tech: ignore anything cheaper
   legoHoldPct: 0.70,          // retiring LEGO at or under this share of its shop price = buy-and-hold card
+  // v14: second look at everything the word filter threw away (titles only, in batches, so it costs a few AI calls an hour)
+  scout: true, scoutEveryMin: 10, scoutMin: 20, scoutMax: 900, scoutBatch: 70, scoutKeepEbay: 60,
   mathsGateBelow: 120,        // only use the "% under normal" rule when fewer engine eBay calls than this are left
 };
 
@@ -120,7 +122,7 @@ async function saveExhausted() {
 type Deal = {
   id: string; source: string; title: string; link: string; merchant: string; price: number | null;
   category: string; posted_at: string | null; desc: string; glitchWords: boolean;
-  img?: string; heat?: number; was?: number; kind?: "money";
+  img?: string; heat?: number; was?: number; kind?: "money"; scout?: boolean;
 };
 type Read = {
   keep: boolean; why: string; product: string; condition: string; price: number; delivery: number;
@@ -265,7 +267,7 @@ For each deal below, read the title, price, shop and text, and return one JSON o
 keep = true for one specific physical branded product sold outright that people buy on eBay:
 - tech: phones, earbuds/headphones, speakers, consoles (also console bundles with games or gift cards), handhelds, VR headsets, controllers, PC parts (RAM, SSDs, memory cards of 512GB+, graphics cards, CPUs, motherboards, power supplies, coolers), laptops, tablets, monitors, keyboards, mice, smartwatches, cameras, drones, routers, Dyson
 - non-tech with steady resale: LEGO sets, premium kitchen (Ninja, Sage, KitchenAid, De'Longhi, Smeg, Le Creuset), Shark, hair and beauty tools (ghd, Philips Lumea, Oral-B iO), power tools (DeWalt, Makita, Milwaukee), portable power stations, dehumidifiers, watches, musical gear, popular collectable toys
-- if the note says "price error" or "going viral": any branded physical product that could be posted to a buyer
+- if the note says "price error", "going viral" or "second look": any branded physical product that could be posted to a buyer (perfume, watches, fitness, garden, baby, music, collectables and branded shoes are all fine then)
 Pre-orders are fine: keep them and add the catch "pre-order".
 keep = false for: video games, films, software, subscriptions, digital codes, cheap accessories (cases, cables, chargers, straps, mounts, tripods, stands), phone contracts or SIM deals, anything needing a trade-in, food, drink, clothes, shoes, furniture, books, TVs over 50 inch, fridges, washing machines and other things too big to post, custom-built PCs, store-wide sales without one specific product, or anything the text says is out of stock or expired.
 
@@ -331,7 +333,7 @@ async function gemini(prompt: string, maxTokens = 4000): Promise<{ text: string;
 
 async function aiRead(deals: Deal[]): Promise<{ reads: Map<string, Read>; model: string } | null> {
   const lines = deals.map((d, i) =>
-    `#${i} | ${d.title} | price shown: ${d.price ?? "?"}${d.was ? ` (was ${d.was} on Amazon)` : ""} | shop: ${d.merchant || "?"}${d.glitchWords ? " | note: price error" : d.heat ? " | note: going viral" : ""} | ${d.desc.slice(0, 450)}`).join("\n");
+    `#${i} | ${d.title} | price shown: ${d.price ?? "?"}${d.was ? ` (was ${d.was} on Amazon)` : ""} | shop: ${d.merchant || "?"}${d.glitchWords ? " | note: price error" : d.heat ? " | note: going viral" : d.scout ? " | note: second look" : ""} | ${d.desc.slice(0, 450)}`).join("\n");
   const res = await gemini(READ_PROMPT.replace("{TODAY}", ukDate()) + lines, 9000);
   if (!res) return null;
   let arr: Partial<Read & { i: unknown }>[];
@@ -663,6 +665,44 @@ async function legoOf(d: Deal): Promise<Lego | null> {
   return rows.length === 1 ? rows[0] : null;             // two sets in one title: can't tell which price is which
 }
 
+// ---------------- second look: the ~550 posts a day the word filter skips ----------------
+// Every 10 min the AI reads just their titles + prices in one go and picks the few that could beat eBay prices.
+// Picks go back into the normal pipeline (full read -> eBay price -> profit), so nothing is posted on the AI's word alone.
+const SCOUT_NO = /\b(holiday|hotel|nights?|flights?|cottage|cruise|ferry|theme park|tickets?|spa day|restaurant|pizza|burger|meal|takeaway|deliveroo|uber|whisky|whiskey|vodka|\bgin\b|rum\b|wine|beer|lager|cider|tequila|prosecco|champagne|liqueur|laundry|detergent|toilet (roll|paper)|nappies|dishwasher tablets|sim only|broadband|insurance|gift ?cards?|vouchers?|magazine|kindle edition|\bebook\b|\[?pc\]?.{0,6}steam|steam key|download|subscription|membership|(up to|extra) \d+% off|sale (now )?on|off orders|mattress|wardrobe|sofa|bed frame|fence|shed|tyres?|carpet|flooring)\b/;
+function scoutable(d: Deal, why: string): boolean {
+  if (!CFG.scout || d.source === "hot" || !/^(not tech|no tech product word|not resellable)$/.test(why)) return false;
+  if (d.price === null || d.price < CFG.scoutMin || d.price > CFG.scoutMax) return false;
+  return !SCOUT_NO.test(norm(d.title)) && !/grocer|travel|broadband|finance|dining|contracts/i.test(d.category);
+}
+const SCOUT_PROMPT = `You are an expert UK eBay reseller. Below are shop deals (number | price in £ | shop | title). Pick ONLY the ones you believe would sell NEW on eBay UK for at least 30% more than the price shown, and at least £18 more, because the item is discontinued, sold out, limited, collectable, in short supply, a sought-after brand at a rare low price, or an obvious pricing mistake.
+Good signs: niche perfume, retired or limited toys and collectables, premium kitchen, tools, fitness, baby, music, camera, cycling and golf brands far below their usual price, clearance of an in-demand model, seasonal items in short supply (portable air conditioners, heaters, dehumidifiers, fans).
+Never pick: everyday clothes and shoes, no-name brands, items that are always on offer, bulky furniture, food, drink, books, films, games, software, digital items, services, sales across a whole shop.
+Most lists contain 0 to 5 good ones. Be strict.
+Reply with JSON only: {"picks":[numbers]}
+
+DEALS
+`;
+async function scoutPick(list: { title: string; price: number | null; merchant: string }[]): Promise<number[] | null> {
+  const res = await gemini(SCOUT_PROMPT + list.map((d, i) => `${i} | ${d.price} | ${d.merchant || "?"} | ${d.title.slice(0, 140)}`).join("\n"), 1200);
+  if (!res) return null;
+  try { const m = res.text.match(/\[[\d,\s"]*\]/); return [...new Set((JSON.parse(m![0]) as unknown[]).map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < list.length); }
+  catch { AI_ERR.push(`scout parse: ${res.text.slice(0, 120)}`); return null; }
+}
+async function scoutIfDue(log: string[]) {
+  const last = Date.parse((await getState("engine_scout_at")) ?? "");
+  if (Number.isFinite(last) && Date.now() - last < CFG.scoutEveryMin * 60000) return;
+  await setState("engine_scout_at", new Date().toISOString());
+  const rows: { id: string; ai: { deal: Deal }; reason: string }[] = (await sb(`shop_deals?select=id,ai,reason&stage=eq.scout&order=first_seen.desc&limit=${CFG.scoutBatch}`)) ?? [];
+  if (rows.length < 4) return;
+  const picks = await scoutPick(rows.map((r) => r.ai.deal));
+  if (!picks) return;                                       // AI busy: the rows wait for the next look
+  const now = new Date().toISOString(), yes = new Set(picks.slice(0, 12));
+  const no = rows.filter((_, i) => !yes.has(i)).map((r) => `"${r.id.replace(/"/g, "")}"`);
+  if (no.length) await sb(`shop_deals?id=in.(${encodeURIComponent(no.join(","))})`, { method: "PATCH", body: JSON.stringify({ stage: "gate_out", ai: null, updated_at: now }) });
+  for (const [i, r] of rows.entries()) if (yes.has(i)) await sb(`shop_deals?id=eq.${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify({ stage: "pending_ai", reason: "second look", first_seen: now, ai: { deal: { ...r.ai.deal, scout: true } }, updated_at: now }) });
+  log.push(`🔎 second look: ${rows.length} titles, ${yes.size} picked`);
+}
+
 // ---------------- easy cash ----------------
 const MONEY_PROMPT = `You pick out easy-money offers for ordinary UK adults. Today is {TODAY}. For each offer return one JSON object:
 - "i": number given
@@ -783,7 +823,8 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
     if (rs) { restocks.push({ d, r: rs }); rows.push({ ...base, stage: "restock", reason: rs.w.id, ai: { deal: d } }); continue; }
     if (isMoney(d)) { d.kind = "money"; moneyNew.push(d); rows.push({ ...base, stage: "pending_money", reason: null, ai: { deal: d } }); continue; }
     const why = gate(d);
-    if (why) { rows.push({ ...base, stage: "gate_out", reason: why, ai: null }); traces.push({ id: d.id, title: d.title, price: d.price, stage: "gate_out", reason: why }); }
+    if (why && scoutable(d, why)) { rows.push({ ...base, stage: "scout", reason: why, ai: { deal: d } }); traces.push({ id: d.id, title: d.title, price: d.price, stage: "scout", reason: why }); }
+    else if (why) { rows.push({ ...base, stage: "gate_out", reason: why, ai: null }); traces.push({ id: d.id, title: d.title, price: d.price, stage: "gate_out", reason: why }); }
     else { passed.push(d); rows.push({ ...base, stage: "pending_ai", reason: d.glitchWords ? "price-error words" : null, ai: { deal: d } }); }
   }
   if (write && rows.length) await sb("shop_deals?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(rows) });
@@ -898,6 +939,7 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
     }
     if (uniq.length) await runMoney(uniq, write, log);
   } else for (const d of cash) traces.push({ id: d.id, title: d.title, price: d.price, stage: "would_check_money", reason: "easy cash candidate" });
+  if (write && CFG.scout) await scoutIfDue(log).catch((e) => log.push(`scout: ${e.message}`));
   // timed refresh: re-check stale book entries with spare eBay calls (after posting, so it never slows a deal)
   if (write && CFG.useBook && token && budget > 0) await refreshBook(token, budget, log).catch((e) => log.push(`book refresh: ${e.message}`));
   return traces;
@@ -1141,6 +1183,11 @@ Deno.serve(async (req) => {
       const txt = await rr.text();
       out = { status: rr.status, ms: Date.now() - t0, head: txt.slice(0, 1500) };
     }
+    else if (mode === "scouttest") {                       // POST {list:[{title,price,merchant}]}: which would the second look pick? (no posts, no writes)
+      const b = await req.json().catch(() => ({})), list = (b.list ?? []).slice(0, 100);
+      const p = await scoutPick(list);
+      out = { n: list.length, picks: (p ?? []).map((i) => list[i]), failed: !p };
+    }
     else if (mode === "test") out = await testOne(await req.json().catch(() => ({})), post);
     else if (mode === "dry") {
       const traces = await run("dry", log);
@@ -1170,4 +1217,4 @@ Deno.serve(async (req) => {
 });
 
 // for tests (tools/edge/engine_test.mjs)
-export const _t = { ramFix, gate, matchRestock, isMoney, moneyKey, netSale, buyerFee, profitOf, laneOf, mathsGate, card, restockCard, extrasOf, sourcesNow, readCamel, readHot, mkeyOf };
+export const _t = { scoutable, ramFix, gate, matchRestock, isMoney, moneyKey, netSale, buyerFee, profitOf, laneOf, mathsGate, card, restockCard, extrasOf, sourcesNow, readCamel, readHot, mkeyOf };

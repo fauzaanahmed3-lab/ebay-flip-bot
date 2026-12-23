@@ -95,5 +95,13 @@ const soon = new Date(Date.now() - 20 * 60000).toUTCString(), old = new Date(Dat
 globalThis.fetch = async () => new Response(`<rss>${[["412", soon, "Home & Living"], ["160", old, "Gaming"], ["500", soon, "Groceries"]].map(([h, d, k], i) => `<item><category><![CDATA[${k}]]></category><pepper:merchant name="Shop" price="£99"/><title><![CDATA[${h}° - Thing ${i}]]></title><description><![CDATA[x]]></description><pubDate>${d}</pubDate><guid>https://www.hotukdeals.com/deals/thing-100${i}</guid></item>`).join("")}</rss>`);
 const hot = await T.readHot();
 is("viral picks only the fast riser", hot.map((x) => [x.id, x.heat, x.title, x.price]), [["hot:1000", 412, "Thing 0", 99]]);
+// second look
+const sc = (t, p, cat = "Home & Living") => T.scoutable(D(t, p, { category: cat }), "not tech");
+is("scout: perfume", sc("CHANEL COCO MADEMOISELLE Eau De Parfum 100ml", 115), true);
+is("scout: fitness", sc("Reebok FR20z Bluetooth Treadmill", 374), true);
+is("scout: holiday", sc("7 Night Vintage Bus Stay With Pool & Hot Tub", 491, "Travel"), false);
+is("scout: whisky", sc("Tamnavulin Speyside Single Malt Scotch Whisky 70cl", 25, "Groceries"), false);
+is("scout: cheap", sc("Kilner Butter Churner", 12), false);
+is("scout: sim", sc("24M Sim Only 100GB", 132), false);
 console.log(`${ok}/${ok + bad} engine tests passed`);
 process.exit(bad ? 1 : 0);
