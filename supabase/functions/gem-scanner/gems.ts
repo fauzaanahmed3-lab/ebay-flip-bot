@@ -5,7 +5,7 @@ import { FAULT, found, PHOTO } from "../ebay-scanner/guards.ts";
 type Any = any;
 export type Gem = { id: string; name: string; sweep: string; match: string; not_match: string | null; typical: number; post: number; min_profit: number; note: string | null; sold_query: string | null; checked_at: string };
 
-export const RULES = { maxBuy: 500, minFeedback: 5, minPct: 97, minRoi: 0.12, tooCheap: 0.42, offerFrom: 0.88, pingFreshMin: 180 };
+export const RULES = { maxBuy: 500, minFeedback: 5, minPct: 97, minRoi: 0.12, tooCheap: 0.42, offerFrom: 0.88, pingFreshMin: 180, maxAgeDays: 21 };
 // never the item itself, or not working (on top of each gem's own not_match)
 const JUNK = /\b(faulty|spares?|repairs?|broken|not working|untested|for parts|parts only|box only|empty box|no display|no signal|no output|artifact(s|ing)?|artefacts?|dead|read (desc|description)|as is|cracked|water damaged?|bios locked|icloud|activation lock|mdm|swap|wanted|dummy|replica|collection of|joblot|job lot)\b/;
 const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output|post(ing)?)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|charger|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter|charger)\b`;
@@ -25,6 +25,7 @@ export function priceGem(g: Gem, item: Any): Priced {
   const need = (cost: number) => Math.max(Number(g.min_profit), RULES.minRoi * cost);
   const out = (verdict: Priced["verdict"], why: string, offer: number | null = null, profit = net - allIn): Priced => ({ verdict, why, allIn, ship, collection, profit: Math.round(profit), offer });
   if (!price) return out(null, "no price");
+  const age = listedMin(item); if (age !== null && age > RULES.maxAgeDays * 1440) return out(null, "listed for weeks: something is off");
   if (allIn < Number(g.typical) * RULES.tooCheap) return out(null, "too cheap to be a working one");
   if (allIn <= RULES.maxBuy && net - allIn >= need(allIn)) return out("deal", "clears the bar");
   if ((item.buyingOptions ?? []).includes("BEST_OFFER")) {

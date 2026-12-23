@@ -47,6 +47,8 @@ for (const [s, t, w] of [
   ["mix2", "Sage Barista Express Impress", "sageexpimpress"],
   ["ram", "Corsair Vengeance 32GB (2x16GB) DDR5 6000MHz", "ddr5_32"],
   ["ram", "32GB DDR5 SODIMM laptop RAM", null],
+  ["ram", "SK hynix 32GB DDR5 5600MHz CL46 Desktop RAM UDIMM 2Rx8", null],
+  ["ram", "G.Skill Flare X5 32GB DDR5-6000 CL36 (2 x 16GB) DIMM", "ddr5_32"],
   ["ram", "Corsair Vengeance LPX 32GB (2 x 16GB) DDR4 3200MHz desktop", "ddr4_32"],
   ["ram", "Samsung 32GB DDR4 ECC RDIMM server", null],
   ["ssd", "Samsung 990 Pro 2TB NVMe M.2 SSD", "ssd2"],
@@ -57,6 +59,7 @@ const g = (id) => W.find((x) => x.id === id), it = (price, ship, o = []) => ({ p
 is("cheap 3070 = deal", T.priceGem(g("rtx3070"), it(200, 5)).verdict, "deal");
 is("3070 at market = nothing", T.priceGem(g("rtx3070"), it(290, 5)).verdict, null);
 is("£60 3070 = too cheap", T.priceGem(g("rtx3070"), it(60, 5)).verdict, null);
+is("months old = skip", T.priceGem(g("rtx3070"), { ...it(200, 5), itemCreationDate: new Date(Date.now() - 40 * 86400000).toISOString() }).verdict, null);
 const of = T.priceGem(g("rtx3070"), it(235, 0, ["BEST_OFFER"]));
 is("a little dear + offers on = offer", [of.verdict, of.offer < 235 && of.offer >= 200, of.profit >= 40], ["offer", true, true]);
 const tc = (description) => T.textCheck({ conditionId: "3000", condition: "Used", description });
