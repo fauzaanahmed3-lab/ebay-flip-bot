@@ -74,6 +74,10 @@ is("thin market", T.laneOf(A(), D("x", 100), chk(180, 2), T.profitOf(A(), chk(18
 const pay = T.card(D("x", 100, { img: "https://i" }), A(), chk(180), T.profitOf(A(), chk(180)), "flip");
 is("card pings", pay.allowed_mentions.parse, ["everyone"]);
 is("card has photo", pay.embeds[0].thumbnail.url, "https://i");
+const ram = (product) => { const r = A({ product }); T.ramFix(r); return [r.ebay_query, r.must]; };
+is("RAM kit priced as a group", ram("TeamGroup Vulcan EXPO 32GB (2x16GB) DDR5 6000MHz"), ["32GB DDR5 desktop RAM", ["32gb", "ddr5"]]);
+is("RAM kit without the total", ram("Corsair Vengeance 2x32GB DDR5"), ["64GB DDR5 desktop RAM", ["64gb", "ddr5"]]);
+is("a PC with DDR5 is left alone", ram("Lenovo LOQ Desktop PC 32GB DDR5"), ["x y", []]);
 // Amazon drops feed
 globalThis.fetch = async () => new Response(`<rss><item><title>PlayStation DualSense Wireless Controller - Midnight Black - down 48.81% (£35.92) to £47.67 from £93.59</title><link>https://uk.camelcamelcamel.com/product/B0ABCDEFGH</link><pubDate>Wed, 23 Dec 2026 11:21:30 PST</pubDate></item><item><title>Mug - down 60% (£6.00) to £4.00 from £10.00</title><link>https://uk.camelcamelcamel.com/product/B0ABCDEFG1</link></item><item><title>Bose X &amp; Y - down 5.00% (£10.00) to £190.00 from £200.00</title><link>https://uk.camelcamelcamel.com/product/B0ABCDEFG2</link></item></rss>`);
 const cm = await T.readCamel();

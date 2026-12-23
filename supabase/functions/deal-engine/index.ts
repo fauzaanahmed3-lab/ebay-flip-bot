@@ -359,7 +359,16 @@ async function aiRead(deals: Deal[]): Promise<{ reads: Map<string, Read>; model:
       rrp: Number(x.rrp ?? 0) || Number(d.was ?? 0), size: String(x.size ?? "medium"), glitch: !!x.glitch, kind: String(x.kind ?? "tech"),
     });
   }
+  for (const r of out.values()) ramFix(r);
   return { reads: out, model: res.model };
+}
+// Desktop RAM is bought by size and type, not brand: always price "32GB DDR5" as a group (the AI picks too narrow a search)
+function ramFix(r: Read) {
+  const p = norm(r.product);
+  const ddr = p.match(/\bddr[45]\b/)?.[0], gb = [...p.matchAll(/(?<!\d)(\d{1,3}) ?gb\b/g)].map((m) => Number(m[1])).filter((n) => n <= 256);
+  if (!ddr || !gb.length || /laptop|sodimm|so-dimm|motherboard|\bpc\b|desktop|ssd|graphics|rtx|macbook|server|ecc/.test(p)) return;
+  const kit = p.match(/\b(\d) ?x ?(\d{1,2}) ?gb\b/), total = kit ? Math.max(Number(kit[1]) * Number(kit[2]), ...gb) : Math.max(...gb);
+  Object.assign(r, { ebay_query: `${total}GB ${ddr.toUpperCase()} desktop RAM`, must: [`${total}gb`, ddr], not: ["sodimm", "so-dimm", "laptop", "ecc", "server", "motherboard"], size: "small", kind: "tech" });
 }
 
 // ---------------- stage 3: maths gate ----------------
@@ -1146,4 +1155,4 @@ Deno.serve(async (req) => {
 });
 
 // for tests (tools/edge/engine_test.mjs)
-export const _t = { gate, matchRestock, isMoney, moneyKey, netSale, buyerFee, profitOf, laneOf, mathsGate, card, restockCard, extrasOf, sourcesNow, readCamel, readHot, mkeyOf };
+export const _t = { ramFix, gate, matchRestock, isMoney, moneyKey, netSale, buyerFee, profitOf, laneOf, mathsGate, card, restockCard, extrasOf, sourcesNow, readCamel, readHot, mkeyOf };
