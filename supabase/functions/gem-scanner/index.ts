@@ -85,8 +85,13 @@ Deno.serve(async (req) => {
     // 3. full text + AI, best first
     const ch = JSON.parse(st.engine_channels ?? "{}").gems, role = JSON.parse(st.ping_roles ?? "{}").gems;
     const out: Any[] = []; let posts = 0;
+    const twins = new Set<string>();
     for (const { item, g, p } of fresh.slice(0, LOOKUPS)) {
       if (posts >= POSTS && !dry) break;                    // the rest stay unseen and come next run
+      // one card is enough when a shop lists the same thing at the same price in several colours
+      const place = item.itemLocation?.postalCode ?? item.itemLocation?.city ?? "", twin = `${g.id}|${place}|${p.allIn}`;
+      const again = twins.has(twin) || (!!place && !!(await sb(`gem_seen?select=item_id&gem_id=eq.${encodeURIComponent(g.id)}&location=eq.${encodeURIComponent(place)}&all_in=eq.${p.allIn}&status=eq.posted&updated_at=gte.${new Date(Date.now() - 72 * 3600e3).toISOString()}&limit=1`).catch(() => null))?.length);
+      if (again) { if (!dry) await save(item, g, p, "rejected", "same seller, same price, already posted", null); continue; }
       const r = await eb(`/buy/browse/v1/item/${encodeURIComponent(item.itemId)}`);
       if (!r.ok) { await r.body?.cancel(); if (r.status !== 404) log.push(`item HTTP ${r.status}`); if (r.status === 404 && !dry) await save(item, g, p, "rejected", "already gone", null); continue; }
       const d = await r.json();
@@ -95,6 +100,7 @@ Deno.serve(async (req) => {
       const age = listedMin(item), ping = !why && p.verdict === "deal" && !!ai && age !== null && age <= RULES.pingFreshMin;
       let msg: string | null = null;
       if (!why && !dry && ch) { msg = await post(ch, card(item, d, g, p, !!ai, age, ping ? role : null), log); if (msg) posts++; }
+      if (!why) twins.add(twin);
       if (!dry) await save(item, g, p, why ? "rejected" : "posted", why ?? ai?.why ?? "not AI-checked", msg);
       out.push({ title: item.title, gem: g.name, verdict: p.verdict, all_in: p.allIn, offer: p.offer, profit: p.profit, collection: p.collection, listed_min: age, result: why ?? "post", ping, url: item.itemWebUrl?.split("?")[0] });
     }

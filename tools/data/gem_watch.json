@@ -2734,7 +2734,7 @@
 "name": "Thrustmaster SF1000 wheel rim",
 "sweep": "wheel",
 "match": "\\bsf ?1000\\b",
-"not_match": "stand|mount|adapter|magnetic paddle",
+"not_match": "stand|mount|adapter|magnetic paddle|grow|led|plant|lamp",
 "typical": 172,
 "post": 8,
 "min_profit": 35,

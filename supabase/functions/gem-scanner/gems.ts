@@ -22,7 +22,9 @@ export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem 
 }
 // starter DSLRs nearly always sell WITH the kit lens, so a bare body is worth about a quarter less
 const KIT_CAM = /^d3[2-5]00$/;
+const WORN = /\bgrade (c|d)\b|\bfair condition\b|\bheav(y|ily) (wear|worn|used|scratch\w*)\b|\bwell used\b/;
 export function bodyOnly(g: Gem, t: string): Gem {
+  if (WORN.test(t)) return { ...g, typical: Math.round(Number(g.typical) * 0.88) };   // worn ones sell for less
   return KIT_CAM.test(g.id) && /\bbody\b/.test(t) && !/\b(lens|18 ?55|18 ?105|18 ?140|55 ?200|mm)\b/.test(t) ? { ...g, typical: Math.round(Number(g.typical) * 0.75), name: `${g.name} (body only)` } : g;
 }
 export type Priced = { verdict: "deal" | "offer" | null; why: string; allIn: number; ship: number; collection: boolean; profit: number; offer: number | null };
