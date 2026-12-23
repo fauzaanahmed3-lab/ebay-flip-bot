@@ -3,16 +3,18 @@
 import * as L from "../ebay-scanner/logic.ts";
 import { FAULT, found, PHOTO } from "../ebay-scanner/guards.ts";
 type Any = any;
-export type Gem = { id: string; name: string; sweep: string; match: string; not_match: string | null; typical: number; post: number; min_profit: number; note: string | null; sold_query: string | null; checked_at: string };
+export type Gem = { id: string; name: string; sweep: string; match: string; not_match: string | null; typical: number; post: number; min_profit: number; note: string | null; sold_query: string | null; checked_at: string; adj?: number | null };
 
 export const RULES = { maxBuy: 500, minFeedback: 5, minPct: 97, minRoi: 0.12, tooCheap: 0.42, offerFrom: 0.88, pingFreshMin: 180, maxAgeDays: 21 };
 // never the item itself, or not working (on top of each gem's own not_match)
 const JUNK = /\b(faulty|spares?|repairs?|broken|not working|untested|for parts|parts only|box only|empty box|no display|no signal|no output|artifact(s|ing)?|artefacts?|dead|read (desc|description)|as is|cracked|water damaged?|bios locked|icloud|activation lock|mdm|swap|wanted|dummy|replica|collection of|joblot|job lot)\b/;
+// "battery for ...", "case fits ..." = an accessory, whatever model the title names
+const ACCESSORY = /\b(batter(y|ies)|chargers?|cases?|covers?|straps?|mounts?|cables?|leads?|grips?|protectors?|skins?|adapters?|adaptors?|holders?|stands?|hoods?|bags?|docks?|parts?|kits?|screens?|glass|bands?|filters?|housings?|shells?|buttons?|fans?|stickers?|decals?|manuals?|remotes?|power suppl(y|ies)|psu|caddy|brackets?) (for|fits?|compatible|to fit)\b/;
 const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output|post(ing)?)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|charger|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter|charger)\b`;
 
 export function matchGem(gems: Gem[], sweep: string, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
-  if (JUNK.test(t)) return null;
+  if (JUNK.test(t) || ACCESSORY.test(t)) return null;
   for (const g of gems) if (g.sweep === sweep && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return g;
   return null;
 }
@@ -62,9 +64,25 @@ export function due(sweeps: Sweep[], hour: number, minute: number, fast: boolean
 }
 export type Sweep = { id: string; q?: string; cat?: string; lo: number; hi: number; every: number; night: number; fast: number; at: number };
 export const SWEEPS: Sweep[] = [
-  { id: "gpu", cat: "27386", lo: 70, hi: 500, every: 3, night: 10, fast: 1, at: 0 },
+  { id: "gpu", cat: "27386", lo: 70, hi: 500, every: 4, night: 10, fast: 1, at: 0 },
   { id: "mix1", q: "(ddj flx4, ddj 400, ddj flx6, sonos beam, sonos arc, sonos sub mini)", lo: 70, hi: 480, every: 10, night: 0, fast: 3, at: 1 },
   { id: "mix2", q: "(mac mini m1, mac mini m2, mac mini m4, psvr2, playstation vr2, sage barista)", lo: 90, hi: 500, every: 10, night: 0, fast: 3, at: 5 },
   { id: "ram", cat: "170083", lo: 60, hi: 320, every: 15, night: 0, fast: 5, at: 7 },
   { id: "ssd", cat: "175669", lo: 80, hi: 320, every: 15, night: 0, fast: 5, at: 14 },
+  // slower sellers: every half hour in the day (every 12 min once eBay raises the limit)
+  { id: "retro", cat: "139971", lo: 40, hi: 260, every: 30, night: 0, fast: 12, at: 2 },
+  { id: "cams", cat: "31388", lo: 90, hi: 480, every: 30, night: 0, fast: 12, at: 3 },
+  { id: "lens", cat: "3323", lo: 70, hi: 480, every: 30, night: 0, fast: 12, at: 6 },
+  { id: "cpu", cat: "164", lo: 60, hi: 260, every: 30, night: 0, fast: 12, at: 9 },
+  { id: "hand", q: "(rog ally, legion go, playstation portal, steam deck, retroid, ayn, pico 4, quest pro)", lo: 70, hi: 480, every: 30, night: 0, fast: 12, at: 10 },
+  { id: "wheel", q: "(moza, fanatec, thrustmaster t300, logitech g29, logitech g923, sf1000)", lo: 50, hi: 400, every: 30, night: 0, fast: 12, at: 13 },
+  { id: "garmin", q: "(garmin fenix, garmin epix, garmin forerunner, garmin edge, garmin venu)", lo: 50, hi: 420, every: 30, night: 0, fast: 12, at: 17 },
+  { id: "action", q: "(dji mini, dji osmo, dji air, dji neo, dji rc, gopro hero, insta360)", lo: 70, hi: 480, every: 30, night: 0, fast: 12, at: 18 },
+  { id: "maker", q: "(remarkable 2, kindle scribe, bambu lab, ds920, ds218, m720q, m920q, latitude 5420)", lo: 60, hi: 380, every: 30, night: 0, fast: 12, at: 21 },
+  { id: "apple", q: "(macbook air, macbook pro 16, ipad mini, ipad 10th, ipad air)", lo: 110, hi: 480, every: 30, night: 0, fast: 12, at: 23 },
+  { id: "music", q: "(sp-404, mc-101, apollo twin, novation circuit, yamaha reface, scarlett 18i20, beatstep pro)", lo: 70, hi: 400, every: 30, night: 0, fast: 12, at: 26 },
+  { id: "hifi", q: "(denon avr, marantz pm6007, at-lp120, sonos port, bowers px8, 1000xm6, quietcomfort ultra)", lo: 70, hi: 320, every: 30, night: 0, fast: 12, at: 29 },
 ];
+// automatic price tracking: how today's asking prices compare with the day we checked real sold prices
+export const quantile = (a: number[], f: number) => a.length ? a[Math.min(a.length - 1, Math.floor(f * (a.length - 1)))] : 0;
+export const clampAdj = (now: number, base: number) => Math.round(Math.min(1.12, Math.max(0.75, now / base)) * 1000) / 1000;

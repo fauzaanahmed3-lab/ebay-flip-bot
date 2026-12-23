@@ -112,8 +112,15 @@ is("dear 12000", fw("Air Pro 4-in-1 Portable Air Conditioner 12000 BTU Smart Wif
 is("Cirro at RRP", fw("Meaco Cirro 12000 BTU Smart Portable Air Conditioner", 519.99)?.[0], "ac_cirro12");
 is("wall unit", fw("Samsung 12000 BTU A++ Smart Wall Mounted Air Conditioner", 280), null);
 is("hair conditioner", fw("Head & Shoulders Hair Conditioner", 3.3), null);
-is("ETB at RRP", fw("Pokemon TCG 30th Celebration Elite Trainer Box", 49.99)?.[0], "pk_30");
-is("ETB too dear", fw("Pokemon Ascended Heroes Elite Trainer Box", 79.99), null);
-is("ETB profit sensible", (fw("Pokemon TCG 30th Celebration Elite Trainer Box", 49.99)?.[1] ?? 0) >= 14, true);
+is("no Pokemon, ever", [fw("Pokemon TCG 30th Celebration Elite Trainer Box", 49.99), T.gate(D("Pokémon TCG Ultra Premium Collection price error", 40, { glitchWords: true }))], [null, "not wanted (Pokémon)"]);
+is("LEGO Endurance at Black Friday price", fw("LEGO Icons 10335 The Endurance", 183.99)?.[0], "lego_10335");
+is("LEGO at a normal price", fw("LEGO Icons 10335 The Endurance", 229.99), null);
+is("LEGO light kit", fw("Light kit for LEGO 10335", 25), null);
+is("5070 at FE price", fw("NVIDIA GeForce RTX 5070 Founders Edition 12GB Graphics Card", 499)?.[0], "n5070");
+is("5070 Ti is not a 5070", fw("MSI RTX 5070 Ti Ventus 16GB", 640)?.[0], "n5070ti");
+is("PC with a 5070", fw("PCSpecialist Gaming PC RTX 5070 Ryzen 7", 640), null);
+is("990 Pro 2TB cheap", fw("Samsung 990 PRO NVMe M.2 SSD 2TB", 199)?.[0], "ssd_990_2");
+is("external SSD", fw("Samsung T7 2TB Portable SSD", 110), null);
+is("DDR5 pair", fw("Corsair Vengeance DDR5 32GB (2x16GB) 6000MHz", 260)?.[0], "ram_d5_32");
 console.log(`${ok}/${ok + bad} engine tests passed`);
 process.exit(bad ? 1 : 0);

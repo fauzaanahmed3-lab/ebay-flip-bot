@@ -54,7 +54,19 @@ for (const [s, t, w] of [
   ["ssd", "Samsung 990 Pro 2TB NVMe M.2 SSD", "ssd2"],
   ["ssd", "WD Black SN850X 4TB NVMe", "ssd4"],
   ["ssd", "2TB SATA SSD Crucial MX500", null],
+  ["cams", "Sony Alpha A6400 24.2MP Mirrorless Camera Body", "a6400"], ["cams", "Canon PowerShot SX740 HS", "sx740"], ["cams", "Canon EOS 6D Mark II body", "6d2"], ["cams", "Canon EOS 6D DSLR body", "6d"],
+  ["cams", "Battery for Sony a6000", null], ["cams", "Fujifilm X100T silver", "x100t"], ["cams", "Fujifilm X100V", null],
+  ["lens", "Sigma 18-50mm f/2.8 DC DN Contemporary Sony E", "sig1850"], ["lens", "Canon EF 24-105mm f/4L IS USM", "can24105"], ["lens", "Canon EF 70-200mm f/4L IS USM", "ef70200is"], ["lens", "Canon EF 70-200mm f/4L USM", null], ["lens", "Canon EF 70-200mm f/2.8L IS II USM", null],
+  ["hand", "ASUS ROG Ally Z1 Extreme 512GB", "allyz1e"], ["hand", "ROG Ally X 1TB", "allyx"], ["hand", "ASUS ROG Xbox Ally X", null], ["hand", "PlayStation Portal Remote Player", "psportal"], ["hand", "Lenovo Legion Go 1TB", "legiongo"], ["hand", "Lenovo Legion Go S 512GB", "legiongos"], ["hand", "Steam Deck LCD 256GB", "deck256lcd"], ["hand", "Steam Deck OLED 512GB", null],
+  ["garmin", "Garmin Fenix 7X Pro Sapphire Solar", "fenix7pro"], ["garmin", "Garmin Fenix 7 Solar 47mm", "fenix7"], ["garmin", "Garmin Epix Pro Gen 2 47mm", "epixpro"], ["garmin", "Garmin Epix Gen 2", "epix2"], ["garmin", "Garmin Edge 1040 Solar", "edge1040"], ["garmin", "Mount for Garmin Edge 1040 case", null],
+  ["action", "DJI Mini 3 Pro Fly More Combo", "mini3profm"], ["action", "DJI Mini 3 Pro drone RC", "mini3pro"], ["action", "DJI Osmo Pocket 3", "pocket3"], ["action", "DJI Mini 3 battery only", null],
+  ["apple", "Apple MacBook Air M1 16GB 512GB", "mba_m1_16"], ["apple", "Apple MacBook Air M1 2020 8GB 256GB", "mba_m1"], ["apple", "iPad mini 6th Gen 64GB", "ipadmini6"], ["apple", "MacBook Air M1 iCloud locked", null],
+  ["retro", "New Nintendo 3DS XL Metallic Blue", "new3dsxl"], ["retro", "Nintendo 3DS XL Red", "n3dsxl"], ["retro", "Nintendo 3DS XL game only", null], ["retro", "Nintendo 64 N64 Console with controller", "n64"],
+  ["wheel", "Moza R5 Racing Bundle", "mozar5"], ["hifi", "Marantz PM6007 Integrated Amplifier", "pm6007"], ["cpu", "AMD Ryzen 7 5800X CPU", "cpu5800x"], ["cpu", "AMD Ryzen 7 5800X3D", null], ["maker", "Synology DS920+ 4 bay NAS", "ds920"], ["music", "Roland SP-404 MKII Sampler", "sp404mk2"],
 ]) is(t, m(s, t), w);
+for (const x of T.SWEEPS) if ((x.q ?? "").length > 100) is("query too long: " + x.id, x.q.length, 100);
+is("every item has a search", W.filter((x) => !T.SWEEPS.some((y) => y.id === x.sweep)).map((x) => x.id), []);
+is("price nudge is limited", [T.clampAdj(80, 100), T.clampAdj(50, 100), T.clampAdj(150, 100)], [0.8, 0.75, 1.12]);
 const g = (id) => W.find((x) => x.id === id), it = (price, ship, o = []) => ({ price: { value: price }, shippingOptions: ship === null ? [] : [{ shippingCost: { value: ship } }], buyingOptions: ["FIXED_PRICE", ...o] });
 is("cheap 3070 = deal", T.priceGem(g("rtx3070"), it(200, 5)).verdict, "deal");
 is("3070 at market = nothing", T.priceGem(g("rtx3070"), it(290, 5)).verdict, null);
@@ -67,5 +79,5 @@ is("artifacts", !!tc("Card works but shows artifacts in games"), true);
 is("no artifacts is fine", !!tc("Fully tested, no artifacts, runs great. Fans spin quietly."), false);
 is("no display", !!tc("Selling as gives no display output"), true);
 is("due at minute 0", T.due(T.SWEEPS, 12, 0, false).map((x) => x.id), ["gpu"]);
-const day = []; for (let h = 0; h < 24; h++) for (let i = 0; i < 60; i++) day.push(...T.due(T.SWEEPS, h, i, false)); is("under 750 searches a day", day.length < 750, true);
+const day = []; for (let h = 0; h < 24; h++) for (let i = 0; i < 60; i++) day.push(...T.due(T.SWEEPS, h, i, false)); is("under 1100 searches a day", day.length < 1100, true);
 console.log(`${ok}/${ok + bad} gem tests passed (${day.length} searches a day)`); process.exit(bad ? 1 : 0);

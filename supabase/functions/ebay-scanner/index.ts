@@ -808,7 +808,7 @@ async function digest(R: Run): Promise<Any> {
     if (w >= 25) live.push({ r, w, price });
   }));
   live.sort((a, b) => b.w - a.w);
-  const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error,season,drop)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
+  const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error,season,stock)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
   // hidden gems (graphics cards, Mac minis...) posted in the last 3 days and still live
   const gemRows = await sb(`gem_seen?select=*&status=eq.posted&gone_at=is.null&updated_at=gte.${since}&order=profit.desc&limit=8`).catch(() => []) ?? [];
   const gl: Any[] = [];

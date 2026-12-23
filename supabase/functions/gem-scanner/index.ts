@@ -2,10 +2,12 @@
 // pg_cron calls it every minute; each search has its own rhythm (gems.ts SWEEPS) so it fits inside the daily eBay limit.
 // search -> title match + price (table gem_watch, sold prices checked by hand) -> full listing text -> AI check -> 💎 hidden-gems.
 // Unlike the console scanner it checks BEFORE posting: these sell slower, so quality beats a 2-second head start.
-// Modes: run (default) · dry (&all=1 = every search now; no posts, no writes) · health
+// Also (1) re-checks asking prices for two watched products an hour and nudges our sell prices up or down with the market, and
+// (2) ?mode=demand (owner key): how well a product sells in the UK, from eBay's own "sold" counters. Used to vet AliExpress ideas.
+// Modes: run (default) · dry (&all=1 = every search now; no posts, no writes) · demand · health
 // deno-lint-ignore-file no-explicit-any
 import * as L from "../ebay-scanner/logic.ts";
-import { AI_PROMPT, due, Gem, listedMin, matchGem, priceGem, Priced, RULES, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
+import { AI_PROMPT, clampAdj, due, Gem, listedMin, matchGem, priceGem, Priced, quantile, RULES, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
 type Any = any;
 const SB_URL = Deno.env.get("SUPABASE_URL")!, SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const GEMINI = () => Deno.env.get("GEMINI_API_KEY") ?? "", BOT = () => Deno.env.get("DISCORD_BOT_TOKEN") ?? "";
@@ -30,11 +32,19 @@ Deno.serve(async (req) => {
     if (!tk.t || Date.parse(tk.exp) < Date.now() + 60000) return Response.json({ skipped: "eBay token not fresh" });
     const fast = limit >= 9000, now = new Date();
     const hour = Number(now.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }));
-    const jobs: Sweep[] = u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, now.getUTCMinutes(), fast);
-    if (!jobs.length) return Response.json({ skipped: "nothing due" });
+    if (mode === "demand") {
+      const k = (await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value;
+      if (!k || req.headers.get("x-owner-key") !== k) return Response.json({ error: "owner key needed" }, { status: 403 });
+      const out = await demand(tk.t, (await req.json()).items ?? [], bump);
+      await count(use); return Response.json({ mode, out, use });
+    }
+    const m = now.getUTCMinutes(), tracking = !dry && (m === 12 || m === 42);
+    const jobs: Sweep[] = u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, m, fast);
+    if (!jobs.length && !tracking) return Response.json({ skipped: "nothing due" });
     const used = (await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`))?.[0]?.calls ?? 0;
     if (used >= (fast ? limit * 0.94 : cfg.dayStop)) return Response.json({ skipped: `eBay calls low (${used})` });
-    const gems: Gem[] = await sb("gem_watch?select=*&active=eq.true&order=sort.asc") ?? [];
+    if (tracking) { await track(tk.t, bump, log).catch((e) => log.push(`track: ${e.message}`)); if (!jobs.length) { await count(use); return Response.json({ mode, tracked: true, log }); } }
+    const gems: Gem[] = (await sb("gem_watch?select=*&active=eq.true&order=sort.asc") ?? []).map((g: Gem) => ({ ...g, typical: Math.round(Number(g.typical) * Number(g.adj ?? 1)) }));
     if (mode === "health") return Response.json({ ok: true, gems: gems.length, jobs: jobs.map((j) => j.id), used, limit });
     const eb = async (url: string) => { bump("ebay"); return await fetch(`https://api.ebay.com${url}`, { headers: { Authorization: `Bearer ${tk.t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) }); };
 
@@ -42,7 +52,7 @@ Deno.serve(async (req) => {
     type C = { item: Any; g: Gem; p: Priced };
     const cands: C[] = [], stats: Record<string, Any> = {};
     await Promise.all(jobs.map(async (s) => {
-      const p = new URLSearchParams({ filter: `buyingOptions:{FIXED_PRICE},conditions:{USED},itemLocationCountry:GB,price:[${s.lo}..${s.hi}],priceCurrency:GBP`, sort: "newlyListed", limit: "200" });
+      const p = new URLSearchParams({ filter: `buyingOptions:{FIXED_PRICE},conditions:{NEW|USED},itemLocationCountry:GB,price:[${s.lo}..${s.hi}],priceCurrency:GBP`, sort: "newlyListed", limit: "200" });
       if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
       const r = await eb(`/buy/browse/v1/item_summary/search?${p}`);
       if (!r.ok) { log.push(`⚠️ ${s.id}: eBay HTTP ${r.status}`); await r.body?.cancel(); return; }
@@ -78,11 +88,47 @@ Deno.serve(async (req) => {
       if (!dry) await save(item, g, p, why ? "rejected" : "posted", why ?? ai?.why ?? "not AI-checked", msg);
       out.push({ title: item.title, gem: g.name, verdict: p.verdict, all_in: p.allIn, offer: p.offer, profit: p.profit, collection: p.collection, listed_min: age, result: why ?? "post", ping, url: item.itemWebUrl?.split("?")[0] });
     }
-    if (!dry || u.searchParams.get("count") !== "0") await sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
+    await count(use);
     if (!dry) await sb("bot_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ key: "gem_last_run", value: JSON.stringify({ at: now.toISOString(), stats, posted: posts, log }) }) });
     return Response.json({ mode, stats, found: cands.length, fresh: fresh.length, out, use, log });
   } catch (e) { return Response.json({ error: (e as Error).message, log }, { status: 500 }); }
 });
+
+const count = (use: Record<string, number>) => sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
+const EB = "https://api.ebay.com/buy/browse/v1", eh = (t: string) => ({ headers: { Authorization: `Bearer ${t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) });
+
+// re-check the product we looked at longest ago (gems first, then shop pings)
+async function track(token: string, bump: (k: string) => void, log: string[]) {
+  const oldest = async (t: string, extra = "") => (await sb(`${t}?select=*&active=eq.true${extra}&order=ask_at.asc.nullsfirst&limit=1`))?.[0];
+  const [g, w] = await Promise.all([oldest("gem_watch"), oldest("restock_watch")]);
+  for (const [table, r, cond, price] of [["gem_watch", g, "USED", g?.typical], ["restock_watch", w, "NEW", w?.resale]] as [string, Any, string, number][]) {
+    if (!r) continue;
+    const p = new URLSearchParams({ q: r.sold_query ?? r.name, limit: "100", filter: `buyingOptions:{FIXED_PRICE},conditions:{${cond}},itemLocationCountry:GB,price:[${Math.round(price * 0.45)}..${Math.round(price * 2)}],priceCurrency:GBP` });
+    bump("ebay"); const res = await fetch(`${EB}/item_summary/search?${p}`, eh(token)); if (!res.ok) { await res.body?.cancel(); continue; }
+    const re = new RegExp(r.match), no = r.not_match ? new RegExp(r.not_match) : null;
+    const asks = ((await res.json()).itemSummaries ?? []).filter((i: Any) => { const t = L.norm(i.title ?? "").replace(/[-_/]/g, " ").replace(/\s+/g, " "); return re.test(t) && !(no && no.test(t)); })
+      .map((i: Any) => Number(i.price?.value ?? 0) + Number(i.shippingOptions?.[0]?.shippingCost?.value ?? 0)).filter((x: number) => x > 0).sort((a: number, b: number) => a - b);
+    const now = quantile(asks, 0.25), base = Number(r.ask_base ?? 0), ok = asks.length >= 6, adj = ok && base > 0 ? clampAdj(now, base) : Number(r.adj ?? 1);
+    await sb(`${table}?id=eq.${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify({ ask_at: new Date().toISOString(), ask_n: asks.length, ...(ok ? { ask_now: now, ...(base > 0 ? { adj } : { ask_base: now, adj: 1 }) } : {}) }) });
+    log.push(`📈 ${r.name}: asking ~£${Math.round(now)} (${asks.length} listed)${base ? `, was £${Math.round(base)}` : ""}`);
+  }
+}
+// UK demand for a product idea: price and sales counters of the best-matching UK listings
+async function demand(token: string, items: Any[], bump: (k: string) => void) {
+  return await Promise.all(items.slice(0, 8).map(async (it) => {
+    const p = new URLSearchParams({ q: it.q, limit: "60", filter: "buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB,priceCurrency:GBP" });
+    bump("ebay"); const r = await fetch(`${EB}/item_summary/search?${p}`, eh(token)); if (!r.ok) { await r.body?.cancel(); return { q: it.q, error: r.status }; }
+    const j = await r.json(), has = (t: string, w: string) => t.includes(String(w).toLowerCase());
+    const hit = (j.itemSummaries ?? []).filter((x: Any) => { const t = L.norm(x.title ?? ""); return (it.must ?? []).every((w: string) => String(w).split("|").some((v) => has(t, v))) && !(it.not ?? []).some((w: string) => has(t, w)); });
+    const rows = await Promise.all(hit.slice(0, 6).map(async (x: Any) => {
+      bump("ebay"); const d = await fetch(`${EB}/item/${encodeURIComponent(x.itemId)}`, eh(token)); if (!d.ok) { await d.body?.cancel(); return null; }
+      const y = await d.json(), sold = Number(y.estimatedAvailabilities?.[0]?.estimatedSoldQuantity ?? 0), days = Math.max(7, (Date.now() - Date.parse(y.itemCreationDate ?? "")) / 86400000);
+      return { t: String(y.title ?? "").slice(0, 70), p: Math.round((Number(y.price?.value ?? 0) + Number(y.shippingOptions?.[0]?.shippingCost?.value ?? 0)) * 100) / 100, sold, days: Math.round(days), pm: Math.round(sold / days * 30 * 10) / 10 };
+    }));
+    const ok = rows.filter(Boolean) as Any[], prices = hit.map((x: Any) => Number(x.price?.value ?? 0) + Number(x.shippingOptions?.[0]?.shippingCost?.value ?? 0)).sort((a: number, b: number) => a - b);
+    return { q: it.q, total: j.total, matched: hit.length, p25: quantile(prices, 0.25), p50: quantile(prices, 0.5), sold_pm: Math.round(ok.reduce((a, x) => a + x.pm, 0) * 10) / 10, rows: ok };
+  }));
+}
 
 async function askAi(g: Gem, title: string, text: string, bump: (k: string) => void, log: string[]): Promise<{ ok: boolean; why: string } | null> {
   for (const model of ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {

@@ -108,7 +108,7 @@
       "fast_queries": [
         "meta quest 3"
       ],
-      "fast_every_min": 2,
+      "fast_every_min": 3,
       "must_have": "\\b(quest|oculus|meta)\\b",
       "extra_band": 20
     },
@@ -1123,7 +1123,7 @@
       23
     ],
     "daily_call_budget": 4600,
-    "full_scan_every_min": 20,
+    "full_scan_every_min": 40,
     "ai_wait_ms": 0,
     "ai_models": [
       "gemini-3.5-flash-lite",
