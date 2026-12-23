@@ -107,12 +107,13 @@ export function cleanIdeas(raw: Any): Idea[] {
   const out: Idea[] = [];
   for (const x of Array.isArray(raw) ? raw : raw?.items ?? []) {
     const i: Idea = { name: String(x?.name ?? "").slice(0, 80), q: word(x?.q).replace(/\|/g, " ").slice(0, 60), must: (x?.must ?? []).map(word).filter((w: string) => w.length > 1).slice(0, 4), not: (x?.not ?? []).map(word).filter((w: string) => w.length > 2).slice(0, 8), shop: Number(x?.shop ?? 0), why: String(x?.why ?? "").slice(0, 140) };
-    if (i.name && i.q.length > 3 && i.must.length && i.shop >= 15 && i.shop <= 900 && !BANNED.test(`${i.name} ${i.q}`)) out.push(i);
+    if (i.name && i.q.length > 3 && i.must.length && (i.shop === 0 || i.shop >= 6) && i.shop <= 900 && !BANNED.test(`${i.name} ${i.q}`)) out.push(i);
   }
   return out.slice(0, 8);
 }
 export type Seen = { p25: number; matched: number; sold_pm: number };
 export function trendVerdict(i: Idea, s: Seen): { verdict: "buy" | "watch" | "no"; profit: number; buyMax: number } {
+  if (!i.shop) return { verdict: s.matched >= 4 && s.sold_pm >= 4 ? "watch" : "no", profit: 0, buyMax: Math.floor(L.netSale(s.p25) - 8 - Math.max(15, s.p25 * 0.12)) };
   const post = i.shop >= 300 ? 12 : i.shop >= 80 ? 7 : 4, net = L.netSale(s.p25) - post - 1, profit = Math.round(net - i.shop), want = Math.max(15, i.shop * 0.1), enough = s.matched >= 4 && s.sold_pm >= 4;
   return { verdict: enough && s.p25 <= i.shop * 3 && profit >= want ? "buy" : s.matched >= 3 && profit > -0.12 * i.shop ? "watch" : "no", profit, buyMax: Math.floor(net - want) };
 }

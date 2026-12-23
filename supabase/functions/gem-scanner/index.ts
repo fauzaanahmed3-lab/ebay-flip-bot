@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
     const used = (await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`))?.[0]?.calls ?? 0;
     if (used >= (fast ? limit * 0.94 : cfg.dayStop)) return Response.json({ skipped: `eBay calls low (${used})` });
     if (trending) {
-      const t = await trends(tk.t, JSON.parse(st.engine_channels ?? "{}").trends, dry && u.searchParams.get("post") !== "1", bump, log).catch((e) => { log.push(`trends: ${e.message}`); return null; });
+      const t = await trends(tk.t, JSON.parse(st.engine_channels ?? "{}").trends, dry && u.searchParams.get("post") !== "1", Number(u.searchParams.get("seeds") ?? 3), bump, log).catch((e) => { log.push(`trends: ${e.message}`); return null; });
       if (mode === "trends" || !jobs.length) { await count(use); return Response.json({ mode, t, use, log }); }
     }
     if (tracking) { await track(tk.t, bump, log).catch((e) => log.push(`track: ${e.message}`)); if (!jobs.length) { await count(use); return Response.json({ mode, tracked: true, log }); } }
@@ -153,30 +153,38 @@ async function track(token: string, bump: (k: string) => void, log: string[]) {
     log.push(`📈 ${r.name}: asking ~£${Math.round(now)} (${asks.length} listed)${base ? `, was £${Math.round(base)}` : ""}`);
   }
 }
-// Trend finder: Google Trends UK + the hottest Hot UK Deals posts + AI with web search -> up to 8 product ideas -> real eBay prices and sales -> one card a day.
-// Ideas that pass are added to the in-stock list (id "auto_...") for 21 days, so the pings follow the season by themselves.
-const TREND_PROMPT = (day: string, trends: string, deals: string, have: string) => `Today is ${day}. You help UK resellers who buy NEW products at normal shop price and resell them on eBay UK.
-Search the web for UK news from the last 3 weeks and list up to 8 SPECIFIC products (exact model names) that are sold out, in short supply, limited edition, just discontinued, or about to jump in demand in the next 4 weeks in the UK (think: consoles and special editions, controllers, game collector's editions, handhelds, graphics cards, memory, cameras, limited vinyl, LEGO retiring or new exclusives, viral TikTok gadgets and toys, weather items such as heaters, dehumidifiers, fans and air conditioners).
-Never list: Pokémon or any trading cards, tickets, clothing, shoes, food, drink, vapes, books, anything already easy to buy everywhere at shop price, or vague categories.
-Don't repeat these, we already watch them: ${have}
-Google searches rising in the UK today: ${trends}
-Popular on Hot UK Deals today: ${deals}
-Reply with a JSON list only, no other text:
-[{"name":"exact product","q":"short eBay search","must":["words that must be in the eBay title, use | for alternatives"],"not":["words that mean it's an accessory or another model"],"shop":normal UK shop price in pounds as a number,"why":"why it's hot, at most 16 words"}]`;
-async function trends(token: string, ch: string | undefined, quiet: boolean, bump: (k: string) => void, log: string[]) {
+// Trend finder: UK/world games, tech, camera and LEGO news headlines + Google Trends UK -> AI picks products in short supply -> real eBay prices
+// and sales -> one card a day. Hand-researched ideas wait in bot_state.trend_seeds and are re-checked a few a day.
+// Ideas that pass go on the in-stock list (id "auto_...") for 21 days, so the pings follow the season by themselves.
+const NEWS = ["https://www.eurogamer.net/feed", "https://www.videogameschronicle.com/feed/", "https://www.nintendolife.com/feeds/latest", "https://www.pushsquare.com/feeds/latest", "https://www.purexbox.com/feeds/latest", "https://brickset.com/feed", "https://jaysbrickblog.com/feed/", "https://www.brickfanatics.com/feed/", "https://www.tomshardware.com/feeds/all", "https://www.digitalcameraworld.com/feeds/all", "https://www.t3.com/feeds/all"];
+const TREND_PROMPT = (day: string, news: string, have: string) => `Today is ${day}. You help UK resellers who buy NEW products at normal shop price and resell them on eBay UK.
+Below are this week's news headlines and today's top UK Google searches. Pick up to 5 SPECIFIC physical products that a headline shows are sold out, limited edition, short in supply, going up in price, being discontinued or retired, or open for pre-order as a limited or collector's edition.
+Rules: only products named in the lines below (never invent one, never invent a reason). Skip ordinary new releases that everyone can buy. Never pick Pokémon or trading cards, tickets, clothing, shoes, food, drink, vapes, books, software, digital games, cars. An empty list [] is a good answer on a quiet day.
+Already watched, don't repeat: ${have}
+Reply with a JSON list only:
+[{"name":"exact product","q":"short eBay search","must":["words that must be in the eBay title, use | for alternatives"],"not":["words that mean it's an accessory or another model"],"shop":UK shop price in pounds if you know it, else 0,"why":"what the headline says, at most 16 words"}]
+
+HEADLINES
+${news}`;
+async function trends(token: string, ch: string | undefined, quiet: boolean, seedN: number, bump: (k: string) => void, log: string[]) {
   const day = new Date().toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "long", year: "numeric" });
-  const xml = await fetch("https://trends.google.com/trending/rss?geo=GB", { signal: AbortSignal.timeout(9000) }).then((r) => r.ok ? r.text() : "").catch(() => "");
-  const tr = [...xml.matchAll(/<item>\s*<title>([^<]{3,60})<\/title>/g)].map((x) => x[1]).slice(0, 20).join(", ") || "none";
-  const hot = (await sb(`shop_deals?select=title,price&source=in.(hukd,hot)&price=gte.25&price=lte.900&first_seen=gte.${new Date(Date.now() - 30 * 3600e3).toISOString()}&order=source.asc,first_seen.desc&limit=70`) ?? []).map((d: Any) => `${String(d.title).slice(0, 70)} £${d.price}`).join("; ").slice(0, 5000);
+  const get = (u: string) => fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; UKDealReader/1.0; RSS reader)" }, signal: AbortSignal.timeout(10000) }).then((r) => r.ok ? r.text() : "").catch(() => "");
+  const [xml, st, ...feeds] = await Promise.all([get("https://trends.google.com/trending/rss?geo=GB"), sb("bot_state?select=value&key=eq.trend_seeds"), ...NEWS.map(get)]);
+  const clean = (t: string) => t.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&(apos|quot|amp);/g, (_, n) => ({ apos: "'", quot: '"', amp: "&" } as Any)[n]).replace(/\s+/g, " ").trim();
+  const titles = (x: string, n: number) => [...x.matchAll(/<item[ >][\s\S]{0,600}?<title>([\s\S]{5,260}?)<\/title>/g)].slice(0, n).map((m) => clean(m[1]).slice(0, 130));
+  const news = feeds.flatMap((x) => titles(x, 40)).filter((t) => !/pok[eé]mon/i.test(t)), tr = titles(xml, 20);
+  const live = (JSON.parse(st?.[0]?.value ?? "[]") as Any[]).filter((x) => !x.until || x.until >= new Date().toISOString().slice(0, 10)), dayNo = Math.floor(Date.now() / 86400e3);
+  const picked = live.length ? Array.from({ length: Math.min(seedN, live.length) }, (_, k) => live[(dayNo * seedN + k) % live.length]) : [];
   const watch = (await sb("restock_watch?select=id,name,adj,ask_now,ask_base&active=eq.true")) ?? [], gems = (await sb("gem_watch?select=name,adj,ask_now&active=eq.true&adj=not.is.null")) ?? [];
-  const ai = await askTrends(TREND_PROMPT(day, tr, hot, watch.filter((w: Any) => !/^LEGO/.test(w.name)).map((w: Any) => w.name).join(", ")), bump, log); if (!ai) return { error: "AI busy" };
-  const ideas = cleanIdeas(ai.json), facts = await demand(token, ideas.map((i) => ({ q: i.q, must: i.must, not: i.not })), bump);
+  const ai = seedN >= 8 ? null : await askTrends(TREND_PROMPT(day, `${news.join("\n")}\nTOP UK SEARCHES: ${tr.join(", ") || "none"}`, [...watch.filter((w: Any) => !/^LEGO/.test(w.name)), ...live].map((w: Any) => w.name).join(", ")), bump, log);
+  const names = new Set<string>(), ideas = [...cleanIdeas(picked), ...cleanIdeas(ai?.json ?? [])].filter((x) => !names.has(x.q) && names.add(x.q)).slice(0, 8);
+  const facts = await demand(token, ideas.map((i) => ({ q: i.q, must: i.must, not: i.not })), bump);
   const rows = ideas.map((i, n) => ({ i, f: facts[n] as Any, v: trendVerdict(i, { p25: Number((facts[n] as Any).p25 ?? 0), matched: Number((facts[n] as Any).matched ?? 0), sold_pm: Number((facts[n] as Any).sold_pm ?? 0) }) }));
   const buy = rows.filter((r) => r.v.verdict === "buy").sort((a, b) => b.v.profit - a.v.profit), maybe = rows.filter((r) => r.v.verdict === "watch");
   const moved = [...watch, ...gems].filter((x: Any) => x.adj && Math.abs(Number(x.adj) - 1) >= 0.05).sort((a: Any, b: Any) => Math.abs(Number(b.adj) - 1) - Math.abs(Number(a.adj) - 1)).slice(0, 8);
   const link = (q: string, name: string) => `[${name}](https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(q)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1&LH_ItemCondition=1000)`;
-  const line = (r: Any) => `**${link(r.i.q, r.i.name)}**\nShops ~${money(r.i.shop)} · eBay asks from ~${money(r.f.p25)} · about ${Math.round(r.f.sold_pm)} sold a month (top sellers)${r.v.verdict === "buy" ? ` · **~${money(r.v.profit)} profit**, buy at ${money(r.v.buyMax)} or less` : ""}\n*${r.i.why}*`;
-  const res = { ideas: rows.map((r) => ({ name: r.i.name, shop: r.i.shop, p25: r.f.p25, matched: r.f.matched, sold: r.f.sold_pm, ...r.v, why: r.i.why })), moved: moved.map((x: Any) => `${x.name} ${x.adj}`), model: ai.model, searched: ai.searched };
+  const line = (r: Any) => `**${link(r.i.q, r.i.name)}**\n${r.i.shop ? `Shops ~${money(r.i.shop)}` : "Shop price not known"} · eBay asks from ~${money(r.f.p25)} · about ${Math.round(r.f.sold_pm)} sold a month (top sellers)${r.v.verdict === "buy" ? ` · **~${money(r.v.profit)} profit**, buy at ${money(r.v.buyMax)} or less` : ""}\n*${r.i.why}*`;
+  const res = { ideas: rows.map((r) => ({ name: r.i.name, shop: r.i.shop, p25: r.f.p25, matched: r.f.matched, sold: r.f.sold_pm, ...r.v, why: r.i.why })), moved: moved.map((x: Any) => `${x.name} ${x.adj}`), headlines: news.length, ai: ai?.model ?? "none" };
   if (quiet) return res;
   const nowIso = new Date().toISOString();
   await sb(`restock_watch?id=like.auto_*&checked_at=lt.${new Date(Date.now() - 21 * 86400e3).toISOString()}`, { method: "PATCH", body: JSON.stringify({ active: false }) });
@@ -185,7 +193,7 @@ async function trends(token: string, ch: string | undefined, quiet: boolean, bum
     buy.length ? `__**Worth buying at shop price**__ (now on the in-stock pings)\n${buy.map(line).join("\n\n")}` : "Nothing new passed the profit check today.",
     maybe.length ? `__**Only worth it on a discount**__\n${maybe.map(line).join("\n\n")}` : "",
     moved.length ? `__**Prices moving on eBay**__\n${moved.map((x: Any) => `${Number(x.adj) > 1 ? "🔺" : "🔻"} ${x.name}: ${Number(x.adj) > 1 ? "+" : ""}${Math.round((Number(x.adj) - 1) * 100)}%`).join("\n")}` : ""].filter(Boolean).join("\n\n").slice(0, 4000),
-    footer: { text: "Automatic: Google Trends UK, Hot UK Deals and AI ideas, checked against eBay asking prices. Tap a name for sold prices before you buy." }, timestamp: nowIso }] }, log);
+    footer: { text: "Automatic, every morning: news headlines + Google Trends UK, checked against eBay asking prices. Tap a name for sold prices before you buy." }, timestamp: nowIso }] }, log);
   return res;
 }
 // UK demand for a product idea: price and sales counters of the best-matching UK listings

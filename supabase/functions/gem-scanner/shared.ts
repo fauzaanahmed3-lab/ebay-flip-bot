@@ -27,9 +27,9 @@ export async function post(ch: string, payload: unknown, log: string[]): Promise
   return null;
 }
 
-// free-form question to Gemini, with Google Search switched on when the free plan allows it
+// free-form question to Gemini that answers with a JSON list (Google Search grounding returns 429 on the free plan, so it stays off)
 export async function askTrends(prompt: string, bump: (k: string) => void, log: string[]): Promise<{ json: Any; searched: boolean; model: string } | null> {
-  for (const [model, search] of [["gemini-3.5-flash-lite", true], ["gemini-3.1-flash-lite", true], ["gemini-2.5-flash", true], ["gemini-3.5-flash-lite", false], ["gemini-3.1-flash-lite", false]] as [string, boolean][]) {
+  for (const [model, search] of [["gemini-3.5-flash-lite", false], ["gemini-3.1-flash-lite", false]] as [string, boolean][]) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": GEMINI(), "Content-Type": "application/json" },
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], ...(search ? { tools: [{ google_search: {} }] } : {}), generationConfig: { temperature: 0.2, maxOutputTokens: 5000, ...(search ? {} : { responseMimeType: "application/json" }) } }), signal: AbortSignal.timeout(45000) });
