@@ -19,7 +19,7 @@ export const GOOD_COLLECTION = /(^|[^a-z])(used|second-?hand|pre-?owned|pre-?lov
 export const BAD_COLLECTION = /gift|for-sale-by|wholesale|t-?shirt|clothing|merch|accessor/i;
 export type Item = { id: string; title: string; price: number; url: string; img?: string; text: string; used: boolean; was?: number };
 const strip = (h: string) => String(h ?? "").slice(0, 6000).replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-const USED = /\b(used|second ?hand|pre-?owned|pre-?loved|refurb\w*|renewed|grade [abc]|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open ?box|graded|mint|excellent condition|good condition)\b/i;
+const USED = /\b(used|second ?hand|pre-?owned|pre-?loved|refurb\w*|renewed|grade [abc]|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open ?box|graded|mint|excellent condition|good condition|(very )?good|excellent|like new|fair|(gold|silver|bronze) grade|vintage)\b/i;
 export function fromShopify(domain: string, products: Any[], hint = ""): Item[] {
   const out: Item[] = [];
   for (const p of products ?? []) {
@@ -46,7 +46,7 @@ export const itemText = (i: Any) => strip(i.raw);
 export const NEVER = /pok[eé]mon/i;
 export const GAME_ONLY = /[-–—(,|]\s*(boxed|unboxed|complete|cib|loose|cart(ridge)?( only)?)?\s*[-–—(,|]?\s*(nintendo |sony )?(3ds|2ds|ds|ps ?vita|psp|n64|switch)\s*(game)?\s*(\(\w+\))?\)?\s*$/i;
 // not worth pricing: clothes, books, spares, tickets...
-export const DULL = /\b(t-?shirt|hoodie|jumper|dress|trousers|jeans|socks|trainers|shoes|boots|mug|poster|print|book|dvd|vinyl|cd|cable|lead|strap|case|cover|filter|spare|repair|service|servicing|hire|rental|gift ?card|voucher|deposit|warranty|ticket|course|workshop|refill|paint|sticker|decal|ring|necklace|bracelet|earrings?|pendant|kit car|bulb|ink|toner|licen[cs]e|subscription|sample|swatch)\b/i;
+export const DULL = /\b(t-?shirt|hoodie|jumper|dress|trousers|jeans|socks|trainers|shoes|boots|mug|poster|print|book|dvd|vinyl|cd|cable|lead|strap|case|cover|filter|spare|repair|service|servicing|hire|rental|gift ?card|voucher|deposit|warranty|ticket|course|workshop|refill|paint|sticker|decal|ring|necklace|bracelet|earrings?|pendant|kit car|bulb|ink|toner|licen[cs]e|subscription|sample|swatch|sofas?|armchairs?|wardrobes?|bed frame|ottoman|mattress|dining|dressing table|sideboard|bookcase|drawers|rug|curtains?|play mat|grille|shell|barebones?|signage)\b/i;
 export type Prices = Record<string, number>;
 // compares today's prices with the last look: "drop" = this shop just cut the price hard (sale start or mistake), "new" = first seen and already far under its usual price
 export function changes(items: Item[], old: Prices | null, maxPrice = 500): { drops: Item[]; bargains: Item[]; now: Prices } {
