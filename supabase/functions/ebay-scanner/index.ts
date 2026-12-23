@@ -808,13 +808,24 @@ async function digest(R: Run): Promise<Any> {
     if (w >= 25) live.push({ r, w, price });
   }));
   live.sort((a, b) => b.w - a.w);
-  const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
+  const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error,season,drop)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
+  // hidden gems (graphics cards, Mac minis...) posted in the last 3 days and still live
+  const gemRows = await sb(`gem_seen?select=*&status=eq.posted&gone_at=is.null&updated_at=gte.${since}&order=profit.desc&limit=8`).catch(() => []) ?? [];
+  const gl: Any[] = [];
+  await Promise.all(gemRows.map(async (g: Any) => {
+    const d = await ebayItem(R, g.item_id).catch(() => null);
+    if (d && !L.ended(d)) gl.push(g);
+    else if ((d || R.gone.has(g.item_id)) && R.write) await sb(`gem_seen?item_id=eq.${encodeURIComponent(g.item_id)}`, { method: "PATCH", body: JSON.stringify({ gone_at: new Date().toISOString() }) }).catch(() => {});
+  }));
+  gl.sort((a, b) => b.profit - a.profit);
+  const l0 = gl.slice(0, 5).map((g) => `💎 [${String(g.title).slice(0, 55)}](${g.url}) · ${g.offer ? `offer £${g.offer}` : `£${Math.round(g.all_in)}`} → **~£${Math.round(g.profit)}**${g.location ? ` · ${g.location}` : ""}`);
   const l1 = live.slice(0, 8).map(({ r, w, price }, i) => `**${i + 1}.** [${r.variant}](${String(r.url).split("?")[0]}) · £${Math.round(price + Number(r.shipping || 0))}${r.suggested_offer ? ` (offer £${r.suggested_offer})` : ""} → **~£${w}** profit${r.delivery === "collection" ? " · collection" : ""}${r.location ? ` · ${r.location}` : ""}`);
   const l2 = shop.map((x: Any) => `${x.lane === "restock" ? "🎮" : x.lane === "error" ? "🎟️" : "🛒"} [${String(x.title).slice(0, 60)}](${String(x.link).split("?")[0]}) · ${x.price ? `£${Math.round(x.price)} at ` : ""}${x.merchant || "shop"} → **~£${Math.round(x.profit)}**`);
   LOG.push(`⭐ digest: ${rows.length} recent, ${ranked.length} worth checking, ${live.length} still live, ${shop.length} shop deals`);
-  if (!l1.length && !l2.length) return { live: 0, shop: 0, posted: false };
+  if (!l1.length && !l2.length && !l0.length) return { live: 0, shop: 0, posted: false };
   const fields: Any[] = [];
   if (l1.length) fields.push({ name: "🎮 eBay: still for sale (checked just now)", value: l1.join("\n").slice(0, 1024), inline: false });
+  if (l0.length) fields.push({ name: "💎 Hidden gems: still for sale", value: l0.join("\n").slice(0, 1024), inline: false });
   if (l2.length) fields.push({ name: "🛒 New from shops: posted in the last 20 hours", value: l2.join("\n").slice(0, 1024), inline: false });
   const payload = { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{ title: "⭐ Still up for grabs", color: 0xF1C40F, fields,
     description: "No rush needed on these: nobody has bought them yet. Profit is at an average resale price, after fees and postage.", footer: { text: "Posted twice a day. Read the listing before you buy." }, timestamp: new Date().toISOString() }] };
@@ -826,7 +837,7 @@ async function digest(R: Run): Promise<Any> {
       id = r.ok ? (await r.json()).id : null; if (!r.ok) LOG.push(`⚠️ digest post HTTP ${r.status}`);
     } else if (R.hooks.logs) id = await postHook(R.hooks.logs, payload);
   }
-  return { live: live.length, shop: shop.length, posted: !!id, lines: [...l1, ...l2] };
+  return { live: live.length, shop: shop.length, posted: !!id, lines: [...l1, ...l0, ...l2] };
 }
 
 // ---------- eBay's real daily limit (Analytics API, free, not counted as a search) ----------

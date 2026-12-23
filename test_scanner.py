@@ -508,9 +508,9 @@ _picked = lambda: [c["id"] for c in s.CONFIG["categories"] if c.get("enabled") a
                    and _FakeDT.now().minute % c.get("fast_every_min", 1) == 0]
 _FakeDT.m = 1; m1 = _picked(); _FakeDT.m = 2; m2 = _picked(); _FakeDT.m = 3; m3 = _picked(); _FakeDT.m = 6; m6 = _picked()
 s.datetime = _old_dt
-check18("19 Nov keyword speeds: Quest 3 every minute (consoles now come from the every-minute sweep instead)",
+check18("23 Dec keyword speeds: Quest 3 every 2 minutes, to free calls for hidden gems (consoles now come from the every-minute sweep instead)",
         (sorted(m1), sorted(m2), sorted(m3), sorted(m6)),
-        (["ps5pro", "quest3"], ["ps5pro", "quest3", "xboxsx"], ["ps5", "ps5pro", "quest3", "xboxss"], ["ps5", "ps5pro", "quest3", "xboxss", "xboxsx"]))
+        (["ps5pro"], ["ps5pro", "quest3", "xboxsx"], ["ps5", "ps5pro", "xboxss"], ["ps5", "ps5pro", "quest3", "xboxss", "xboxsx"]))
 print(f"3 categories + Xbox rules: {sum(R18)}/{len(R18)} passed")
 
 # --- 19. eBay token is reused for ~2 hours instead of fetched every run (12 Nov 2026) ---

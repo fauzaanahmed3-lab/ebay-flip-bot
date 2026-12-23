@@ -64,6 +64,6 @@ export const SWEEPS: Sweep[] = [
   { id: "gpu", cat: "27386", lo: 70, hi: 500, every: 3, night: 10, fast: 1, at: 0 },
   { id: "mix1", q: "(ddj flx4, ddj 400, ddj flx6, sonos beam, sonos arc, sonos sub mini)", lo: 70, hi: 480, every: 10, night: 0, fast: 3, at: 1 },
   { id: "mix2", q: "(mac mini m1, mac mini m2, mac mini m4, psvr2, playstation vr2, sage barista)", lo: 90, hi: 500, every: 10, night: 0, fast: 3, at: 5 },
-  { id: "ram", cat: "170083", q: "(ddr5 32gb, ddr4 32gb)", lo: 45, hi: 320, every: 15, night: 0, fast: 5, at: 7 },
-  { id: "ssd", cat: "175669", q: "(nvme 2tb, nvme 4tb)", lo: 70, hi: 320, every: 15, night: 0, fast: 5, at: 14 },
+  { id: "ram", cat: "170083", lo: 60, hi: 320, every: 15, night: 0, fast: 5, at: 7 },
+  { id: "ssd", cat: "175669", lo: 80, hi: 320, every: 15, night: 0, fast: 5, at: 14 },
 ];
