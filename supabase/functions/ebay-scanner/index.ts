@@ -6,15 +6,20 @@
 //   'github'   -> the GitHub bot is live; this function only runs in shadow mode if bot_state 'scanner_shadow' = 'on'
 //   'supabase' -> this function is live (posts to Discord, writes flip_listings)
 // Modes (?mode=): run (default) · shadow (no posts/AI, writes shadow_listings) · dry (no writes at all, returns report) · health
+// 23 Dec 2026: digest mode (?mode=digest, twice a day: best deals that are STILL for sale) · role pings (bot_state ping_roles) ·
+//   collection-only deals go to the risky channel with a Sheffield distance colour · eBay's real daily limit is read every 6 h
+//   (Analytics API) and a raised limit is used by itself (categories.json edge.big_limit) · guards.ts pre-post checks.
 // Decision logic lives in logic.ts (parity-tested against scanner.py). Config: categories.json (same file as the repo).
 
 // deno-lint-ignore-file no-explicit-any
 import * as L from "./logic.ts";
+import { distance, guard, PAD_COST } from "./guards.ts";   // 23 Dec: edge-only checks on the details we already have
 import CONFIG_FILE from "../../../categories.json" with { type: "json" };   // the repo's root config (one source of truth)
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const GEMINI = () => Deno.env.get("GEMINI_API_KEY") ?? "";
+const BOT = () => Deno.env.get("DISCORD_BOT_TOKEN") ?? "";
 const EBAY = "https://api.ebay.com";
 type Any = any;
 
@@ -38,11 +43,12 @@ function b64(bytes: Uint8Array): string {
 }
 
 type Run = {
-  mode: "run" | "shadow" | "dry" | "slow_auction" | "slow_offer";
+  mode: "run" | "shadow" | "dry" | "slow_auction" | "slow_offer" | "digest";
   C: Any; ctx: L.Ctx; table: string; write: boolean; post: boolean; ai: boolean;
   usage: Map<string, number>; limited: Map<string, number>; exhausted: Set<string>; exhaustedDirty: boolean;
   token: string; hooks: Record<string, string | null>; gone: Set<string>; t0: number; timing: Record<string, number>;
   notable: boolean; savedIds: Set<string>; lockKey: string; lockReleased: boolean; screenLocked?: boolean;
+  roles: Record<string, string>;
   aiDown: boolean; aiOk: boolean; aiFail: boolean;   // aiDown: Google was failing in a recent run, so cards post without waiting
 };
 const bump = (R: Run, k: string, n = 1) => R.usage.set(k, (R.usage.get(k) ?? 0) + n);
@@ -118,7 +124,8 @@ async function aiCall(R: Run, models: string[], parts: Any[], maxTokens: number,
 }
 async function aiCheck(R: Run, cat: Any, row: Any, details: Any): Promise<[string, string, string]> {
   if (!GEMINI() || !R.ai) return ["skipped", "AI check not configured", ""];
-  const parts: Any[] = [{ text: L.aiPrompt(cat, row, details) }];
+  const noPad = String(row.notes ?? "").includes("NO CONTROLLER") ? "\nThe seller says no controller is included. That is already priced in: never answer no because of a missing controller.\n" : "";
+  const parts: Any[] = [{ text: noPad ? L.aiPrompt(cat, row, details).replace("\nLISTING\n", `${noPad}\nLISTING\n`) : L.aiPrompt(cat, row, details) }];
   const img = details?.image?.imageUrl || row.image_url;
   if (img) {
     try {
@@ -372,7 +379,8 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
     }
     lookups += take.length;
     const det = await Promise.all(take.map(([, c]) => ebayItem(R, c.item_id).catch(() => null)));
-    take.forEach(([cat, c], i) => {
+    take.forEach(([cat, c0], i) => {
+      let c = c0;
       const details = det[i];
       if (!details) {
         if (R.gone.has(c.item_id)) { LOG.push(`🫥 ${L.short(c)}: sold or ended before we saw it, not posted`); results.push({ ...L.stripWorking(c), verdict: "REJECT", ...goneNow() }); }
@@ -385,14 +393,31 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
         results.push({ ...(row ?? { ...L.stripWorking(c), verdict: "REJECT" }), ...goneNow() });
         return;
       }
+      const gd = guard(C, cat, c, details);
+      if (gd.reject) {
+        LOG.push(`🛑 ${L.short(c)}: ${gd.reject}, not posted`);
+        results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected", ai_reason: gd.reject.slice(0, 160) });
+        return;
+      }
+      const reworded = gd.cand.reworded as string | undefined;
+      c = { ...gd.cand }; delete c.reworded;
       const row = L.score(ctx, cat, c, details);
+      if (row && reworded) row.notes = `ℹ️ ${reworded}` + (row.notes ? "\n" + row.notes : "");
+      if (row && gd.noPad) {
+        row.profit = L.r2(row.profit - PAD_COST); row.safe_profit = L.r2(row.safe_profit - PAD_COST);
+        row.notes = `🎮 NO CONTROLLER: ~£${PAD_COST} for one is already taken off the profit` + (row.notes ? "\n" + row.notes : "");
+      }
+      if (row && row.delivery === "collection") {
+        const far = distance(row.location);
+        if (far) row.notes = (far === "near" ? "🟢 COLLECTION: about an hour or less from Sheffield" : "🟠 COLLECTION: over an hour from Sheffield") + (row.notes ? "\n" + row.notes : "");
+      }
       if (row && c.rescued) row.notes = `🤖 AI found it (filters said: ${c.rescued})` + (row.notes ? "\n" + row.notes : "");
       if (!row) {
         LOG.push(`❌ ${L.short(c)}: rejected after reading the listing (` + (ctx.REJECT_WHY.get(c.item_id) ?? "wrong spec, damage or price") + ")");
         results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected" });
         return;
       }
-      if (L.forDeals(C, row) || L.forOffers(C, row) || (R.hooks.small && L.forSmall(C, row)) || L.forZero(C, row)) toPost.push({ cat, row, details });
+      if (L.forDeals(C, row) || L.forOffers(C, row) || (R.hooks.small && L.forSmall(C, row)) || L.forZero(C, row) || isCollect(row)) toPost.push({ cat, row, details });
       else if (row.verdict === "DEAL") LOG.push(`🔇 ${L.short(row)}: deal but thin margin, saved not posted`);
       else LOG.push(`🟡 ${L.short(row)}: above target (offer zone), saved not posted`);
       results.push(row);
@@ -424,6 +449,15 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
   return { full, fresh: fresh.length, lookups, results: byId.size };
 }
 
+// collection-only DEALS (not send-an-offer ones) go to the risky channel: can't be posted to you, so check the distance
+const isCollect = (row: Any) => row.delivery === "collection" && row.verdict === "DEAL" && !L.quiet(row) && !["ai_rejected", "gone_before_post"].includes(row.status);
+// "@everyone" -> the matching ping role, once roles are set up (members choose their own pings)
+function withRole(R: Run, payload: Any, key: string): Any {
+  const id = R.roles[key];
+  if (!id || !String(payload.content ?? "").includes("@everyone")) return payload;
+  return { ...payload, content: payload.content.replace("@everyone", `<@&${id}>`), allowed_mentions: { parse: [], roles: [id] } };
+}
+
 // one row per listing (a listing can turn up in two categories): keep the non-REJECT one
 function dedupe(rows: Any[]): Any[] {
   const byId = new Map<string, Any>();
@@ -438,6 +472,19 @@ async function saveRows(R: Run, rows: Any[]): Promise<Any[]> {
   const saved = await sb(`${R.table}?on_conflict=item_id`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(norm) });
   for (const r of rows) R.savedIds.add(r.item_id);
   return saved ?? norm;
+}
+
+// the normal card, or the collection version of it (colour = how far from Sheffield)
+function cardFor(C: Any, row: Any, offers: boolean, small: boolean, zero: boolean): Any {
+  const { payload } = L.alertPayload(C, row, offers, new Date(), small, zero);
+  if (zero && isCollect(row) && Number(row.seller_feedback || 0) > 0) {
+    const far = distance(row.location), e = payload.embeds[0];
+    e.author.name = `📍 Collection only · ${row.variant}`;
+    e.color = far === "near" ? 0x2ECC71 : 0xE67E22;
+    for (const f of e.fields) f.value = String(f.value).split("\n").filter((l: string) => l !== L.ZERO_NOTE).join("\n") || "-";
+    if (payload.content) payload.content = `@everyone 📍 Collection deal ${far === "near" ? "🟢 near Sheffield" : far === "far" ? "🟠 over an hour away" : ""}`.trim();
+  }
+  return payload;
 }
 
 // Start the AI photo/description checks for every card at once, wait at most `ai_wait_ms` (default 4 s) for them,
@@ -458,11 +505,12 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const savedBy = new Map(saved.map((r: Any) => [r.item_id, r]));
   for (const x of items) if (x.row.status === "ai_rejected") LOG.push(`🤖❌ ${L.short(x.row)}: AI said no (${x.row.ai_reason || "no reason"}), not posted`);
   const rank: Record<string, number> = { HOT: 0, SOLID: 1 };
-  const isSm = (x: Any) => !!R.hooks.small && L.forSmall(C, x.row);
+  const isCo = (x: Any) => isCollect(x.row) && !L.forZero(C, x.row);
+  const isSm = (x: Any) => !!R.hooks.small && L.forSmall(C, x.row) && !isCo(x);
   const smalls = items.filter(isSm);
-  const deals = items.filter((x) => L.forDeals(C, x.row) && !isSm(x)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
-  const offers = items.filter((x) => L.forOffers(C, x.row) && !isSm(x)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
-  const zeros = items.filter((x) => L.forZero(C, x.row));   // 9 Dec: 🆕 0-feedback sellers, own channel, pings
+  const deals = items.filter((x) => L.forDeals(C, x.row) && !isSm(x) && !isCo(x)).sort((a, b) => (rank[a.row.rating] ?? 2) - (rank[b.row.rating] ?? 2) || Number(a.row.verdict !== "DEAL") - Number(b.row.verdict !== "DEAL") || Number(b.row.profit || 0) - Number(a.row.profit || 0));
+  const offers = items.filter((x) => L.forOffers(C, x.row) && !isSm(x) && !isCo(x)).sort((a, b) => Number(b.row.safe_profit || 0) - Number(a.row.safe_profit || 0));
+  const zeros = items.filter((x) => L.forZero(C, x.row) || isCo(x));   // 9 Dec: 🆕 0-feedback sellers, own channel, pings
   const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; small: boolean; zero: boolean }>();
   for (const [list, isOffer] of [[deals, false], [zeros, false], [offers, true], [smalls, false]] as [Any[], boolean][]) {
     for (const x of list) {
@@ -470,9 +518,9 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
       if (!done.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
       const small = list === smalls;                        // 3rd lane: silent, no @everyone
       const zero = list === zeros;
-      const { payload } = L.alertPayload(C, row, isOffer, new Date(), small, zero);
+      const payload = withRole(R, cardFor(C, row, isOffer, small, zero), zero ? "risky" : "hot");
       if (small) { delete payload.content; payload.allowed_mentions = { parse: [] }; payload.flags = 4096; }
-      LOG.push(zero ? `🆕 ${L.short(row)}: 0-feedback seller deal, posting to 🆕 channel` : small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
+      LOG.push(zero ? `🎲 ${L.short(row)}: ${isCo(x) ? "collection-only" : "0-feedback seller"} deal, posting to risky-deals` : small ? `🟢 ${L.short(row)}: smaller flip, posting to 🟡 #send-an-offer` + (done.has(x) ? ` · AI ${row.ai_verdict}` : " · AI still checking") : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals (offer lane)` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
         : `✅ ${L.short(row)}: DEAL, posting`) + (done.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
       R.notable = true;
       if (!R.post) continue;
@@ -501,7 +549,7 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
     LOG.push(x.row.ai_verdict === "no" ? `🤖❌ ${L.short(x.row)}: AI said no after posting (${x.row.ai_reason || "no reason"}), card marked` : `🤖 ${L.short(x.row)}: AI ${x.row.ai_verdict} (${x.row.ai_model || "-"}), card updated`);
     const p = posted.get(x);
     if (!p?.msg) return;
-    const { payload } = L.alertPayload(C, x.row, p.offers, new Date(), p.small, p.zero);
+    const payload = cardFor(C, x.row, p.offers, p.small, p.zero);
     if (x.row.ai_verdict === "no") {
       const e = payload.embeds[0];
       e.color = 0x808080;
@@ -738,13 +786,81 @@ async function slowScan(R: Run, kind: "auction" | "offer") {
   return { kind, found: found.length, fresh: fresh.length, posted, ending_updates: ending };
 }
 
+// ---------- digest: the "lazy list" (23 Dec). Best deals posted in the last 3 days that are STILL for sale, re-checked now ----------
+async function digest(R: Run): Promise<Any> {
+  const C = R.C, LOG = R.ctx.LOG, since = new Date(Date.now() - 3 * 86400e3).toISOString();
+  const rows = await sb(`flip_listings?select=*&posted_at=gte.${since}&gone_at=is.null&verdict=in.(DEAL,OFFER)&ai_verdict=eq.yes&seller_feedback=gt.0&order=posted_at.desc&limit=300`) ?? [];
+  const worth = (row: Any, allIn: number) => {
+    const cat = L.catById(C, row.category), m = (cat.models ?? []).find((x: Any) => x.name === row.variant);
+    if (!cat.enabled || !m) return -1;
+    const pay = row.suggested_offer ? Number(row.suggested_offer) + Number(row.shipping || 0) + L.buyerFee(Number(row.suggested_offer)) : allIn;
+    return Math.round(L.netSale(m.typical ?? m.strong) - cat.post_out - C.packaging_cost - pay);
+  };
+  const ranked = rows.map((r: Any) => ({ r, w: worth(r, Number(r.all_in)) })).filter((x: Any) => x.w >= 25).sort((a: Any, b: Any) => b.w - a.w).slice(0, 14);
+  const live: { r: Any; w: number; price: number }[] = [];
+  await Promise.all(ranked.map(async ({ r }: Any) => {
+    const d = await ebayItem(R, r.item_id).catch(() => null), iso = new Date().toISOString();
+    if (!d) { if (R.gone.has(r.item_id) && R.write) { await sb(`flip_listings?item_id=eq.${encodeURIComponent(r.item_id)}`, { method: "PATCH", body: JSON.stringify({ outcome: "gone", gone_at: iso, last_checked: iso }) }).catch(() => {}); await markCardGone(R, r.discord_msg_id, r.posted_at); } return; }
+    if (L.ended(d)) { if (R.write) { await sb(`flip_listings?item_id=eq.${encodeURIComponent(r.item_id)}`, { method: "PATCH", body: JSON.stringify({ outcome: "gone", gone_at: iso, last_checked: iso }) }).catch(() => {}); await markCardGone(R, r.discord_msg_id, r.posted_at); } return; }
+    const cat = L.catById(C, r.category);
+    if (guard(C, cat, { ...r, model: r.variant, lane: "EXACT" }, d).reject) return;
+    const price = Number(d.price?.value ?? r.price), w = worth(r, price + Number(r.shipping || 0));
+    if (w >= 25) live.push({ r, w, price });
+  }));
+  live.sort((a, b) => b.w - a.w);
+  const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
+  const l1 = live.slice(0, 8).map(({ r, w, price }, i) => `**${i + 1}.** [${r.variant}](${r.url}) · £${Math.round(price + Number(r.shipping || 0))}${r.suggested_offer ? ` (offer £${r.suggested_offer})` : ""} → **~£${w}** profit${r.delivery === "collection" ? " · collection" : ""}${r.location ? ` · ${r.location}` : ""}`);
+  const l2 = shop.map((x: Any) => `${x.lane === "restock" ? "🎮" : x.lane === "error" ? "🎟️" : "🛒"} [${String(x.title).slice(0, 70)}](${x.link}) · ${x.price ? `£${Math.round(x.price)} at ` : ""}${x.merchant || "shop"} → **~£${Math.round(x.profit)}**`);
+  LOG.push(`⭐ digest: ${rows.length} recent, ${ranked.length} worth checking, ${live.length} still live, ${shop.length} shop deals`);
+  if (!l1.length && !l2.length) return { live: 0, shop: 0, posted: false };
+  const fields: Any[] = [];
+  if (l1.length) fields.push({ name: "🎮 eBay: still for sale (checked just now)", value: l1.join("\n").slice(0, 1024), inline: false });
+  if (l2.length) fields.push({ name: "🛒 New from shops: posted in the last 20 hours", value: l2.join("\n").slice(0, 1024), inline: false });
+  const payload = { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{ title: "⭐ Still up for grabs", color: 0xF1C40F, fields,
+    description: "No rush needed on these: nobody has bought them yet. Profit is at an average resale price, after fees and postage.", footer: { text: "Posted twice a day. Read the listing before you buy." }, timestamp: new Date().toISOString() }] };
+  let id: string | null = null;
+  if (R.post) {
+    const ch = JSON.parse((await sb("bot_state?select=value&key=eq.engine_channels"))?.[0]?.value ?? "{}").digest;
+    if (ch && BOT()) {
+      const r = await fetch(`https://discord.com/api/v10/channels/${ch}/messages`, { method: "POST", headers: { Authorization: `Bot ${BOT()}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      id = r.ok ? (await r.json()).id : null; if (!r.ok) LOG.push(`⚠️ digest post HTTP ${r.status}`);
+    } else if (R.hooks.logs) id = await postHook(R.hooks.logs, payload);
+  }
+  return { live: live.length, shop: shop.length, posted: !!id, lines: [...l1, ...l2] };
+}
+
+// ---------- eBay's real daily limit (Analytics API, free, not counted as a search) ----------
+async function checkLimit(R: Run, state: Record<string, string>) {
+  const at = Date.parse(state.ebay_limit_checked ?? "");
+  if (Number.isFinite(at) && Date.now() - at < 6 * 3600e3) return;
+  await setState("ebay_limit_checked", new Date().toISOString());
+  const r = await fetch(`${EBAY}/developer/analytics/v1_beta/rate_limit/?api_name=browse&api_context=buy`, { headers: { Authorization: `Bearer ${R.token}` }, signal: AbortSignal.timeout(10000) });
+  if (!r.ok) { await r.body?.cancel(); return; }
+  const lim = (await r.json()).rateLimits?.[0]?.resources?.find((x: Any) => x.name === "buy.browse")?.rates?.[0]?.limit;
+  if (!lim) return;
+  const before = Number(state.ebay_limit ?? 0);
+  await setState("ebay_limit", String(lim));
+  if (before && lim !== before) {
+    const text = lim > before ? `🎉 **eBay raised the daily limit from ${before} to ${lim} calls.** The bot has switched itself up: faster scans all day and more shop-deal checks.` : `⚠️ **eBay lowered the daily limit from ${before} to ${lim} calls.** The bot has slowed itself down to fit.`;
+    await rpc("post_patch_note", { p_title: "eBay call limit changed", p_body: text }).catch(() => {});
+  }
+}
+// use the limit eBay really gives us
+function applyLimit(C: Any, limit: number) {
+  if (!limit) return;
+  const ed = (C.edge ??= {});
+  if (limit !== 5000) { ed.daily_call_budget = Math.round(limit * 0.92); C.usage_limits = { ...(C.usage_limits ?? {}), ebay: limit }; }
+  const big = ed.big_limit;
+  if (big && limit >= (big.from ?? 9000)) { ed.fast_hours_uk = big.fast_hours_uk ?? ed.fast_hours_uk; ed.full_scan_every_min = big.full_scan_every_min ?? ed.full_scan_every_min; }
+}
+
 // ---------- entry ----------
 Deno.serve(async (req) => {
   const u = new URL(req.url);
   let mode = (u.searchParams.get("mode") ?? "run") as Any;
   const t0 = Date.now();
   // one round trip for everything the run needs to know
-  const keys = ["runner", "scanner_shadow", "ebay_app_token", "last_full_scan", "shadow_last_full_scan", "ai_exhausted", "scanner_config", "ai_down_until"];
+  const keys = ["runner", "scanner_shadow", "ebay_app_token", "last_full_scan", "shadow_last_full_scan", "ai_exhausted", "scanner_config", "ai_down_until", "ping_roles", "ebay_limit", "ebay_limit_checked"];
   const stRows = await sb(`bot_state?select=key,value&key=in.(${keys.join(",")})`).catch(() => []) ?? [];
   const state: Record<string, string> = Object.fromEntries(stRows.map((r: Any) => [r.key, r.value]));
   if (mode === "run" && state.runner !== "supabase") {
@@ -775,17 +891,19 @@ Deno.serve(async (req) => {
     return Response.json({ posted: !!id, posted_ms, edited: ok });
   }
   const slowKind: "auction" | "offer" | null = mode === "slow_auction" ? "auction" : mode === "slow_offer" ? "offer" : null;
-  const slowDry = !!slowKind && u.searchParams.get("dry") === "1";
-  const lockKey = slowKind ? `slow_lock_${slowKind}` : mode === "run" ? "scanner_lock" : "scanner_shadow_lock";
+  const slowDry = (!!slowKind || mode === "digest") && u.searchParams.get("dry") === "1";
+  const lockKey = mode === "digest" ? "digest_lock" : slowKind ? `slow_lock_${slowKind}` : mode === "run" ? "scanner_lock" : "scanner_shadow_lock";
   if (mode !== "dry") {
     const ok = await rpc("try_lock", { p_key: lockKey, p_secs: 55 }).catch(() => false);
     if (ok !== true) return Response.json({ skipped: "previous run still going" });
   }
   const C = structuredClone(CONFIG_FILE as Any);
   try { Object.assign(C, JSON.parse(state.scanner_config ?? "{}")); } catch { /* bad override ignored */ }
+  applyLimit(C, Number(state.ebay_limit ?? 0));
   const R: Run = {
+    roles: (() => { try { return JSON.parse(state.ping_roles ?? "{}"); } catch { return {}; } })(),
     mode, C, ctx: L.newCtx(C), table: mode === "run" ? "flip_listings" : "shadow_listings",
-    write: mode !== "dry" && !slowDry, post: mode === "run" || (!!slowKind && !slowDry), ai: mode === "run",
+    write: mode !== "dry" && !slowDry, post: mode === "run" || ((!!slowKind || mode === "digest") && !slowDry), ai: mode === "run",
     usage: new Map(), limited: new Map(), exhausted: new Set(), exhaustedDirty: false,
     token: "", hooks: {}, gone: new Set(), t0, timing: {}, notable: false, savedIds: new Set(), lockKey, lockReleased: false,
     aiDown: Date.parse(state.ai_down_until ?? "") > Date.now(), aiOk: false, aiFail: false,
@@ -798,13 +916,14 @@ Deno.serve(async (req) => {
     if (mode === "run" && tokLeft < 45 * 60000) requestTokenRefresh().catch(() => {});
     if (!R.token || tokLeft < 60000) { R.ctx.LOG.push("⚠️ eBay token missing or expired: asked GitHub to renew it, skipping this run"); throw new Error("no token"); }
     const [hooks, used] = await Promise.all([
-      mode === "run" || slowKind ? rpc("scanner_hooks") : Promise.resolve({}),
+      mode === "run" || slowKind || mode === "digest" ? rpc("scanner_hooks") : Promise.resolve({}),
       sb(`api_usage?select=name,calls&day=eq.${L.usageDay()}`),
     ]);
     R.hooks = hooks ?? {};
     const usedToday: Record<string, number> = Object.fromEntries((used ?? []).map((r: Any) => [r.name, r.calls]));
-    out = slowKind ? await slowScan(R, slowKind) : await scan(R, state, usedToday);
-    if (!out.skipped && out.full && R.write) await setState(mode === "run" ? "last_full_scan" : "shadow_last_full_scan", new Date().toISOString());
+    out = mode === "digest" ? await digest(R) : slowKind ? await slowScan(R, slowKind) : await scan(R, state, usedToday);
+    if (mode === "run" && out.full) await checkLimit(R, state).catch(() => {});
+    if (mode !== "digest" && !out.skipped && out.full && R.write) await setState(mode === "run" ? "last_full_scan" : "shadow_last_full_scan", new Date().toISOString());
   } catch (e) {
     out.error = (e as Error).message;
     R.ctx.LOG.push(`⚠️ run error: ${(e as Error).message}`);

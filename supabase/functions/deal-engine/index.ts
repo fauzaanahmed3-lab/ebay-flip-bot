@@ -20,12 +20,25 @@
 //   minus filler words and colours, sorted; storage, model letters and variant names are kept). mkeyOf() below must
 //   match the SQL function public.price_book_mkey exactly. Source now kept in GitHub (supabase/functions/deal-engine).
 //
-// Secrets (Edge Function secrets): GEMINI_API_KEY, SHOP_DEALS_WEBHOOK_URL. SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are built in.
+// v13 (23 Dec 2026): the "sell new stock" upgrade.
+//   - Console restocks: titles are matched against table restock_watch (hand-set shop price + resale) BEFORE the AI, so a
+//     PS5 / Xbox at normal shop price during a shortage is posted at once (v12 threw these away as "0% under normal").
+//   - Amazon price drops: camelcamelcamel's public RSS, one category a minute (20%+ drops on £40+ items only).
+//   - Hot UK Deals "hot" feed: deals the crowd votes up very fast get a second look, whatever the category.
+//   - Non-tech that resells (LEGO, Dyson/Shark/Ninja, power tools, hair tools, watches): own channel.
+//   - LEGO retiring list (table lego_retiring): buy-and-hold cards. Easy cash (bank switches, cashback bonuses): own channel.
+//   - The saved price is looked at before the "% under normal price" rule, and that rule only applies when eBay calls run low.
+//   - Private profit now takes off eBay's buyer fee (it used to read ~4-7% too high).
+//   - New channels are posted to by the Flip Tracker bot (DISCORD_BOT_TOKEN); ids in bot_state engine_channels / ping_roles.
+//   - ?mode=discord (POST {action}) = owner tools: state, roles, assign, panel, say, edit, pin.
+//
+// Secrets (Edge Function secrets): GEMINI_API_KEY, SHOP_DEALS_WEBHOOK_URL, DISCORD_BOT_TOKEN. SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are built in.
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const GEMINI_KEY = () => Deno.env.get("GEMINI_API_KEY") ?? "";
 const WEBHOOK = () => Deno.env.get("SHOP_DEALS_WEBHOOK_URL") ?? "";
+const BOT = () => Deno.env.get("DISCORD_BOT_TOKEN") ?? "";
 
 const CFG = {
   aiModels: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it", "gemma-4-31b-it"],
@@ -55,6 +68,14 @@ const CFG = {
   bookRefreshPerRun: 1,       // stale entries re-checked after each run, using spare eBay calls only
   bookRefreshPerDay: 60,
   bookRefreshWindowDays: 30,  // only refresh products seen/checked in the last 30 days
+  // v13
+  camel: true, camelDrop: 20, camelMin: 40,        // Amazon drops: at least this % down and this price
+  hot: true, hotRate: 4, hotMin: 150, hotMaxAgeMin: 180,   // "going viral": degrees per minute, minimum heat, max age
+  money: true,
+  restockPing: 30,            // ping a console restock when private profit is at least this
+  moreMin: 35,                // non-tech: ignore anything cheaper
+  legoHoldPct: 0.70,          // retiring LEGO at or under this share of its shop price = buy-and-hold card
+  mathsGateBelow: 120,        // only use the "% under normal" rule when fewer engine eBay calls than this are left
 };
 
 // ---------------- helpers ----------------
@@ -99,10 +120,11 @@ async function saveExhausted() {
 type Deal = {
   id: string; source: string; title: string; link: string; merchant: string; price: number | null;
   category: string; posted_at: string | null; desc: string; glitchWords: boolean;
+  img?: string; heat?: number; was?: number; kind?: "money";
 };
 type Read = {
   keep: boolean; why: string; product: string; condition: string; price: number; delivery: number;
-  catches: string[]; ebay_query: string; must: string[]; not: string[]; rrp: number; size: string; glitch: boolean;
+  catches: string[]; ebay_query: string; must: string[]; not: string[]; rrp: number; size: string; glitch: boolean; kind?: string;
 };
 
 // ---------------- sources (plug-ins) ----------------
@@ -129,10 +151,61 @@ async function readHotUKDeals(): Promise<Deal[]> {
       merchant: merch?.[1] ?? "", price, category: tag("category"),
       posted_at: pub ? new Date(pub).toISOString() : null, desc,
       glitchWords: GLITCH.test(norm(`${title} ${desc}`)),
+      img: it.match(/<media:content[^>]*url="([^"]+)"/)?.[1],
     };
   });
 }
-const SOURCES: Record<string, () => Promise<Deal[]>> = { hukd: readHotUKDeals };
+const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&");
+async function getFeed(url: string): Promise<string[]> {
+  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; deal-reader/1.0)" }, signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return [...(await r.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
+}
+// Hot UK Deals "hot" list: only deals climbing unusually fast. They come back under a new id so a deal the first look
+// skipped (no price, unknown brand) gets judged again now the crowd says it's special.
+async function readHot(): Promise<Deal[]> {
+  const out: Deal[] = [];
+  for (const it of await getFeed("https://www.hotukdeals.com/rss/hot")) {
+    const cd = (t: string) => (it.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`))?.[1] ?? "").replace(/^<!\[CDATA\[/, "").replace(/\]\]>$/, "").trim();
+    const raw = cd("title"), heat = Number(raw.match(/^(-?\d+)°/)?.[1] ?? 0), title = raw.replace(/^-?\d+°\s*-\s*/, "");
+    const pub = cd("pubDate"), age = pub ? (Date.now() - Date.parse(pub)) / 60000 : 1e9;
+    if (heat < CFG.hotMin || age > CFG.hotMaxAgeMin || heat / Math.max(age, 5) < CFG.hotRate) continue;
+    const category = cd("category");
+    if (/grocer|travel|contracts|broadband|finance/i.test(category)) continue;
+    const link = cd("guid") || cd("link"), merch = it.match(/<pepper:merchant\s+name="([^"]*)"(?:\s+price="([^"]*)")?/);
+    const p = (merch?.[2] ?? title.match(/£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? "").match(/[\d,]+(?:\.\d+)?/)?.[0];
+    const desc = strip(cd("description")).slice(0, 700);
+    out.push({ id: `hot:${link.match(/-(\d+)$/)?.[1] ?? link}`, source: "hot", title, link, merchant: merch?.[1] ?? "", price: p ? Number(p.replace(/,/g, "")) : null,
+      category, posted_at: pub ? new Date(pub).toISOString() : null, desc, glitchWords: GLITCH.test(norm(`${title} ${desc}`)), heat, img: it.match(/<media:content[^>]*url="([^"]+)"/)?.[1] });
+  }
+  return out;
+}
+// Amazon UK price drops from camelcamelcamel's public RSS (made for feed readers). One category per minute.
+const CAMEL = ["electronics-photo", "pc-video-games", "computers-accessories", "electronics-photo", "toys-games", "pc-video-games", "diy-tools", "home-garden", "computers-accessories", "health-personal-care"];
+async function readCamel(): Promise<Deal[]> {
+  const cat = CAMEL[new Date().getUTCMinutes() % CAMEL.length];
+  const out: Deal[] = [];
+  for (const it of await getFeed(`https://uk.camelcamelcamel.com/top_drops/feed?bn=${cat}`)) {
+    const t = unxml(it.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? "").trim();
+    const m = t.match(/^(.*) - down ([\d.]+)% \(£[\d,.]+\) to £([\d,.]+) from £([\d,.]+)$/);
+    const asin = it.match(/\/product\/([A-Z0-9]{10})</)?.[1];
+    if (!m || !asin) continue;
+    const price = Number(m[3].replace(/,/g, "")), was = Number(m[4].replace(/,/g, "")), drop = Number(m[2]);
+    if (drop < CFG.camelDrop || price < CFG.camelMin) continue;
+    const pub = Date.parse(it.match(/<pubDate>([^<]+)/)?.[1] ?? "");
+    out.push({ id: `camel:${asin}:${Math.round(price)}`, source: "camel", title: m[1], link: `https://www.amazon.co.uk/dp/${asin}`, merchant: "Amazon", price, was,
+      category: `Amazon ${cat}`, posted_at: Number.isFinite(pub) ? new Date(pub).toISOString() : null,
+      desc: `Amazon UK just dropped the price ${Math.round(drop)}%, from £${was} to £${price}. The title may be cut in the middle (...).`, glitchWords: false });
+  }
+  return out;
+}
+const SOURCES: Record<string, () => Promise<Deal[]>> = { hukd: readHotUKDeals, hot: readHot, camel: readCamel };
+// Hot UK Deals every run; the slower feeds take turns: Amazon in the first half of each minute, "hot" in the second
+function sourcesNow(all: boolean): string[] {
+  if (all) return ["hukd", ...(CFG.hot ? ["hot"] : []), ...(CFG.camel ? ["camel"] : [])];
+  const first = new Date().getUTCSeconds() < 30;
+  return ["hukd", ...(first && CFG.camel ? ["camel"] : []), ...(!first && CFG.hot ? ["hot"] : [])];
+}
 
 // ---------------- stage 1: free keyword gate ----------------
 const GLITCH = /price (error|glitch|mistake)|pricing (error|glitch|mistake)|\bglitch\b|mispriced|\berror\b.*\bprice\b|\b9\d% off\b/;
@@ -148,13 +221,35 @@ const TECH = new RegExp([
 const JUNK = new RegExp([
   "\\bcontract\\b", "sim only", "sim-only", "\\bsim\\b.*\\bdata\\b", "trade.?in", "broadband", "\\bfibre\\b", "airtime", "\\bper month\\b", "/month", "/mo\\b",
   "^(phone |silicone |leather )?case\\b", "screen protector", "tempered glass",
-  "subscription", "game pass", "ps plus", "gift card", "voucher", "\\bcode\\b.*\\bdigital\\b", "\\bdlc\\b", "\\bebook\\b", "\\bapp\\b",
+  "subscription", "game pass", "ps plus", "^(£?\\d+ )?[a-z ]*(gift ?card|voucher)s?\\b", "\\bcode\\b.*\\bdigital\\b", "\\bdlc\\b", "\\bebook\\b", "kindle edition",
 ].join("|"));
-const TECH_CATS = /electronics|gaming/i;
+const TECH_CATS = /electronics|gaming|computers|games/i;
+// non-tech brands with a steady resale market (own channel). Words people put in deal titles.
+const MORE = new RegExp([
+  "\\blego\\b", "\\bdyson\\b", "\\bshark\\b", "\\bninja\\b", "\\bghd\\b", "babyliss", "\\bsage\\b.*(coffee|espresso|barista|oracle|bambino)", "kitchenaid", "\\bsmeg\\b", "de'?longhi", "gaggia", "jura\\b", "nespresso", "thermomix",
+  "le creuset", "staub", "\\booni\\b", "gozney", "meaco", "dehumidifier", "\\bdewalt\\b", "\\bmakita\\b", "milwaukee", "\\bbosch professional\\b", "festool", "hikoki", "\\beinhell\\b", "stihl", "husqvarna",
+  "ecoflow", "jackery", "bluetti", "anker solix", "power station", "oral-?b io", "sonicare", "theragun", "therabody", "\\bbraun series\\b", "philips lumea", "braun silk.?expert",
+  "\\bcasio\\b", "g-?shock", "\\bseiko\\b", "citizen eco", "tissot", "\\bhamilton\\b", "tonies|toniebox", "\\byoto\\b", "jellycat", "scalextric", "warhammer", "playmobil", "hot wheels.*(set|rlc)", "nerf", "traxxas",
+  "\\bprs se\\b", "\\bfender\\b", "epiphone", "yamaha", "roland", "\\bkorg\\b", "focusrite", "celestron", "swarovski optik", "weber", "traeger", "kamado",
+].join("|"));
+const MORE_NO = /\b(sofa|bed frame|mattress|wardrobe|sideboard|fridge|freezer|washer|washing machine|dishwasher|cooker hood|built-?in|integrated|treadmill|shed|house|t-?shirt|jacket|jeans|hoodie|shoes|trainers|boots|dress|pyjamas|advent calendar|magazine|book\b)/;
+// easy cash: bank switches, sign-up and cashback bonuses (never betting, loans, credit cards or crypto)
+const MONEY = /(switch|bank account|current account|savings account).{0,60}£\s?\d+|£\s?\d+.{0,40}\b(switch(ing)? (bonus|offer)|sign ?-?up bonus|welcome bonus|cash ?back|bonus)\b|\bfree £\s?\d+|£\s?\d+ free\b|refer(ral)?.{0,30}£\s?\d+/;
+const MONEY_NO = /\b(bet|bets|betting|casino|bingo|slots?|poker|lottery|loan|credit card|crypto|bitcoin|trading|forex|cfd|insurance|broadband|sim|contract|wine|gousto|hellofresh|hotel|holiday|flight|gym|surfshark|vpn)\b/;
+const MONEY_SHOPS = /quidco|topcashback|cashback/i;
+const RESELL_SHOPS = /\b(argos|ebay|currys|very|john lewis|lego|boots|smyths|amazon|\bao\b|game|asda|tesco|costco|screwfix|b&q|apple|samsung|dyson|ninja|shark)\b/i;
+// memory shortage: these sell above "normal" prices, so the shop-price rules don't apply to them
+const SHORTAGE = /\b(ddr[45]|(8|16|24|32|48|64|96|128) ?gb \(|\bram\b.*\b(kit|mhz)|nvme|\bssd\b|m\.2|rtx ?\d{4}|rx ?[79]\d{3}|graphics card|ps5|playstation ?5|xbox series|switch 2|steam deck|steam machine)\b/;
 
 function gate(d: Deal): string | null {
   const t = norm(`${d.title}`);
-  if (d.glitchWords) return null;
+  if (d.kind === "money") return null;
+  if (d.glitchWords || d.source === "hot") return d.price !== null && d.price < 15 ? "price error but too cheap to resell" : null;
+  if (MORE.test(t) && !TECH.test(t.replace(/smart/g, ""))) {
+    if (MORE_NO.test(t)) return "not resellable";
+    if (d.price !== null && d.price < CFG.moreMin) return `under £${CFG.moreMin}`;
+    return null;
+  }
   if (!TECH_CATS.test(d.category) && !TECH.test(t)) return "not tech";
   if (!TECH.test(t)) return "no tech product word";
   if (JUNK.test(t)) return `junk word: ${t.match(JUNK)?.[0]}`;
@@ -163,11 +258,16 @@ function gate(d: Deal): string | null {
 }
 
 // ---------------- stage 2: Gemini read ----------------
-const READ_PROMPT = `You help a UK reseller who buys NEW tech from shops and resells it on eBay UK for profit.
+const READ_PROMPT = `You help a UK reseller who buys NEW products from shops and resells them on eBay UK for profit. Today is {TODAY}.
+Products released after your training data are normal. NEVER reject, doubt or call a product "not real" or "fictional" because you don't recognise it.
 For each deal below, read the title, price, shop and text, and return one JSON object per deal.
 
-keep = true for a physical tech product that is sold outright: phones, earbuds/headphones, consoles, handhelds, VR headsets, game controllers (DualSense, Xbox, Pro controllers), PC parts (graphics cards, CPUs, motherboards, RAM, SSDs, power supplies, CPU coolers), laptops, tablets, monitors, gaming keyboards and mice, smartwatches, cameras, drones, Dyson and similar branded tech.
-keep = false for: video games, software, subscriptions, digital codes, cheap accessories (cases, cables, chargers, straps, mounts, tripods, stands, enclosures), phone contracts or SIM deals, anything needing a trade-in to get the price, food, clothes, furniture, toys, tools, books, general store-wide sales without one specific product.
+keep = true for one specific physical branded product sold outright that people buy on eBay:
+- tech: phones, earbuds/headphones, speakers, consoles (also console bundles with games or gift cards), handhelds, VR headsets, controllers, PC parts (RAM, SSDs, memory cards of 512GB+, graphics cards, CPUs, motherboards, power supplies, coolers), laptops, tablets, monitors, keyboards, mice, smartwatches, cameras, drones, routers, Dyson
+- non-tech with steady resale: LEGO sets, premium kitchen (Ninja, Sage, KitchenAid, De'Longhi, Smeg, Le Creuset), Shark, hair and beauty tools (ghd, Philips Lumea, Oral-B iO), power tools (DeWalt, Makita, Milwaukee), portable power stations, dehumidifiers, watches, musical gear, popular collectable toys
+- if the note says "price error" or "going viral": any branded physical product that could be posted to a buyer
+Pre-orders are fine: keep them and add the catch "pre-order".
+keep = false for: video games, films, software, subscriptions, digital codes, cheap accessories (cases, cables, chargers, straps, mounts, tripods, stands), phone contracts or SIM deals, anything needing a trade-in, food, drink, clothes, shoes, furniture, books, TVs over 50 inch, fridges, washing machines and other things too big to post, custom-built PCs, store-wide sales without one specific product, or anything the text says is out of stock or expired.
 
 Fields:
 - "i": the deal number given
@@ -176,11 +276,12 @@ Fields:
 - "condition": "new", "refurb" or "used"
 - "price": the real price in £ after any stated code/voucher (number). If several prices, the one for that exact product.
 - "delivery": delivery cost in £ (0 if free or not stated)
-- "catches": short list, only if true: "needs code", "in-store only", "membership needed", "limited stock", "ships from China", "China ROM", "pre-order", "cashback claim", "marketplace seller"
+- "catches": short list, only if true: "needs code", "in-store only", "membership needed", "account specific", "limited stock", "ships from China", "China ROM", "pre-order", "cashback claim", "marketplace seller"
 - "ebay_query": 2-6 words to find this exact model on eBay UK (brand + model + key spec, no colour)
 - "must": 1-3 short lowercase tokens that a correct eBay title must contain. Use the distinctive model name/number people actually write in eBay titles (e.g. ["xm5"], ["poco","f7","pro"], ["rtx","5070"]), never generic words like sizes, "4k", "wireless" or long manufacturer part codes
 - "not": up to 4 lowercase tokens meaning a DIFFERENT model (e.g. ["xm4","xm6"] or ["lite","ultra"])
-- "rrp": your best guess of its normal UK shop price in £ (number)
+- "rrp": its normal UK shop price in £ right now (number). Use a "was" price from the text if there is one. Memory, SSD, graphics card and console prices rose a lot in 2026, so if you only know an old price give 0
+- "kind": "tech", "lego", "home", "tools", "toys" or "other"
 - "size": parcel size "small" (phone, earbuds, watch, SSD), "medium" (headphones, handheld, tablet, camera), "large" (console, laptop, GPU), "xl" (monitor, TV)
 - "glitch": true if the price looks like a pricing mistake (well under half the normal price)
 
@@ -229,8 +330,8 @@ async function gemini(prompt: string, maxTokens = 4000): Promise<{ text: string;
 
 async function aiRead(deals: Deal[]): Promise<{ reads: Map<string, Read>; model: string } | null> {
   const lines = deals.map((d, i) =>
-    `#${i} | ${d.title} | price shown: ${d.price ?? "?"} | shop: ${d.merchant || "?"} | ${d.desc.slice(0, 450)}`).join("\n");
-  const res = await gemini(READ_PROMPT + lines, 9000);
+    `#${i} | ${d.title} | price shown: ${d.price ?? "?"}${d.was ? ` (was ${d.was} on Amazon)` : ""} | shop: ${d.merchant || "?"}${d.glitchWords ? " | note: price error" : d.heat ? " | note: going viral" : ""} | ${d.desc.slice(0, 450)}`).join("\n");
+  const res = await gemini(READ_PROMPT.replace("{TODAY}", ukDate()) + lines, 9000);
   if (!res) return null;
   let arr: Partial<Read & { i: unknown }>[];
   try {
@@ -254,19 +355,54 @@ async function aiRead(deals: Deal[]): Promise<{ reads: Map<string, Read>; model:
       catches: Array.isArray(x.catches) ? x.catches.map(String).slice(0, 6) : [],
       ebay_query: String(x.ebay_query ?? ""), must: (Array.isArray(x.must) ? x.must : []).map((s) => norm(String(s))).filter(Boolean),
       not: (Array.isArray(x.not) ? x.not : []).map((s) => norm(String(s))).filter(Boolean),
-      rrp: Number(x.rrp ?? 0), size: String(x.size ?? "medium"), glitch: !!x.glitch,
+      rrp: Number(x.rrp ?? 0) || Number(d.was ?? 0), size: String(x.size ?? "medium"), glitch: !!x.glitch, kind: String(x.kind ?? "tech"),
     });
   }
   return { reads: out, model: res.model };
 }
 
 // ---------------- stage 3: maths gate ----------------
-function mathsGate(d: Deal, a: Read): string | null {
+// v13: only rejects outright on what the AI said. The "% under normal price" rule is a budget saver, used when eBay calls run low.
+function mathsGate(d: Deal, a: Read, tight = false): string | null {
   if (!a.keep) return `AI: ${a.why || "not wanted"}`;
   if (!a.ebay_query) return "AI gave no search";
-  if (a.glitch || d.glitchWords) return null;
-  if (!(a.rrp > 0) || !(a.price > 0)) return "no price";
+  if (!(a.price > 0)) return "no price";
+  if (a.glitch || d.glitchWords || !tight || shortage(d, a)) return null;
+  if (!(a.rrp > 0)) return "no normal price";
   if (a.price > a.rrp * CFG.mathsGate) return `only ${Math.round((1 - a.price / a.rrp) * 100)}% under normal (${money(a.rrp)})`;
+  return null;
+}
+const shortage = (d: Deal, a: Read) => SHORTAGE.test(norm(`${d.title} ${a.product}`));
+
+// ---------------- console restocks (hand-set prices, no AI, no eBay call: the fastest path) ----------------
+type Watch = { id: string; name: string; match: string; not_match: string | null; rrp: number; resale: number; post: number; sold_query: string | null; checked_at: string };
+let WATCH: Watch[] | null = null;
+async function loadWatch(): Promise<Watch[]> {
+  if (!WATCH) WATCH = ((await sb("restock_watch?select=*&active=eq.true&order=sort.asc").catch(() => [])) ?? []) as Watch[];
+  return WATCH;
+}
+function extrasOf(t: string): [number, string] {
+  let v = 0; const what: string[] = [];
+  const gc = t.match(/£ ?(\d+)[^£]{0,20}\b(gift ?card|game ?card|voucher)/) ?? t.match(/(?:gift ?card|game ?card) £ ?(\d+)/);
+  if (gc) { v += Number(gc[1]) * 0.85; what.push(`£${gc[1]} gift card`); }
+  if (/\bgta\b|grand theft auto/.test(t)) { v += 45; what.push("GTA VI"); }
+  if (/\b(two|2|second|extra) (dualsense|wireless controllers?|controllers?)\b/.test(t)) { v += 40; what.push("2nd controller"); }
+  if (/mario kart world/.test(t)) { v += 30; what.push("Mario Kart World"); }
+  return [Math.round(v), what.join(" + ")];
+}
+type Restock = { w: Watch; extra: number; extraWhat: string; privateP: number; businessP: number };
+function matchRestock(d: Deal, watch: Watch[]): Restock | null {
+  if (d.price === null || d.source === "hot") return null;
+  const t = norm(d.title).replace(/-/g, " ");
+  for (const w of watch) {
+    if (!new RegExp(w.match).test(t) || (w.not_match && new RegExp(w.not_match).test(t))) continue;
+    if (d.price < w.rrp * 0.55) return null;                      // a game or accessory, or an error: let the AI read it
+    const [extra, extraWhat] = extrasOf(t);
+    const sell = Number(w.resale) + extra;
+    const privateP = Math.round(netSale(sell) - Number(w.post) - CFG.pack - d.price);
+    const businessP = Math.round(sell * 0.915 - 0.3 - Number(w.post) - CFG.pack - d.price);
+    return privateP >= 10 ? { w, extra, extraWhat, privateP, businessP } : null;
+  }
   return null;
 }
 
@@ -290,7 +426,8 @@ const soldUrl = (query: string, condition: string) =>
   `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(query)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1${condition === "new" ? "&LH_ItemCondition=1000" : "&LH_ItemCondition=3000"}`;
 async function ebayCheck(token: string, a: Read): Promise<Check> {
   const cond = a.condition === "new" ? "conditionIds:{1000|1500}" : "conditionIds:{2000|2010|2020|2030|2500|3000}";
-  const lo = Math.max(5, Math.round(a.rrp * 0.35)), hi = Math.round(Math.max(a.rrp, a.price) * 2.2);
+  const base = Math.max(a.rrp, a.price);
+  const lo = Math.max(5, Math.round(base * (a.rrp > 0 ? 0.35 : 0.5))), hi = Math.round(base * 2.2);
   const filter = ["buyingOptions:{FIXED_PRICE}", cond, "itemLocationCountry:GB", `price:[${lo}..${hi}]`, "priceCurrency:GBP"].join(",");
   const url = `https://api.ebay.com/buy/browse/v1/item_summary/search?q=${encodeURIComponent(a.ebay_query)}&filter=${encodeURIComponent(filter)}&limit=100`;
   bump("ebay");
@@ -367,11 +504,15 @@ async function saveBook(a: Read, c: Check, source = "ebay_browse") {
 }
 
 // ---------------- stage 5: profit + lane ----------------
+// eBay adds a buyer fee to private sellers' prices, so a private seller keeps less than the price shown (same sums as the scanner)
+const buyerFee = (p: number) => 0.10 + 0.07 * Math.min(p, 20) + 0.04 * Math.max(0, Math.min(p, 300) - 20) + 0.02 * Math.max(0, Math.min(p, 4000) - 300);
+function netSale(shown: number): number { let p = shown; for (let i = 0; i < 4; i++) p = shown - buyerFee(p); return p; }
+const isTech = (a: Read) => !a.kind || a.kind === "tech";
 function profitOf(a: Read, c: Check) {
   const cost = a.price + a.delivery;
   const post = CFG.post[a.size] ?? 7;
-  const privateP = c.resale - post - CFG.pack - cost;
-  const businessP = c.resale * 0.872 - 0.3 - post - CFG.pack - cost;
+  const privateP = netSale(c.resale) - post - CFG.pack - cost;
+  const businessP = c.resale * (isTech(a) ? 0.915 : 0.872) - 0.3 - post - CFG.pack - cost;
   return { cost, post, privateP: Math.round(privateP), businessP: Math.round(businessP) };
 }
 function laneOf(a: Read, d: Deal, c: Check, p: ReturnType<typeof profitOf>): { lane: string | null; why: string } {
@@ -380,38 +521,104 @@ function laneOf(a: Read, d: Deal, c: Check, p: ReturnType<typeof profitOf>): { l
   if (c.n === 0) return { lane: null, why: "no matching eBay listings" };
   if ((a.glitch || d.glitchWords) && p.privateP >= CFG.flipProfit && c.n >= 3) return { lane: "error", why: "suspected price error" };
   if (thin) return { lane: null, why: `thin market (${c.n} listings): price not trustworthy` };
-  if (big) return { lane: "flip", why: "profit clears the bar" };
-  if (p.privateP >= CFG.watchProfit) return { lane: "watch", why: "small profit" };
+  if (big) return { lane: isTech(a) ? "flip" : "more", why: "profit clears the bar" };
+  // memory-shortage items: thinner % but they sell fast and in quantity
+  if (shortage(d, a) && p.privateP >= CFG.flipProfit && c.n >= 8) return { lane: "flip", why: "shortage item, solid profit" };
+  if (p.privateP >= CFG.watchProfit) return { lane: isTech(a) ? "watch" : "more_watch", why: "small profit" };
   return { lane: null, why: `profit ${money(p.privateP)}` };
 }
 
 // ---------------- Discord ----------------
-function ago(iso: string | null): string {
+function ago(iso: string | null, src = "hukd"): string {
   if (!iso) return "";
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  return m < 1 ? "posted on HUKD <1 min ago" : `posted on HUKD ${m} min ago`;
+  const w = src === "camel" ? "price dropped" : "posted on HUKD";
+  return m < 1 ? `${w} <1 min ago` : m < 120 ? `${w} ${m} min ago` : `${w} ${Math.round(m / 60)}h ago`;
 }
-function card(d: Deal, a: Read, c: Check, p: ReturnType<typeof profitOf>, lane: string, test = false) {
-  const head = lane === "flip" ? "🔥 SHOP FLIP" : lane === "error" ? "🎟️ PRICE ERROR?" : "🧾 Small one";
-  const color = lane === "flip" ? 0xE74C3C : lane === "error" ? 0x9B59B6 : 0x95A5A6;
+const SRC_NAME: Record<string, string> = { hukd: "Hot UK Deals", hot: "Hot UK Deals (going viral)", camel: "Amazon price drop (camelcamelcamel)", test: "Test" };
+let CHANNELS: Record<string, string> = {}, ROLES: Record<string, string> = {};
+async function loadChannels() {
+  try { CHANNELS = JSON.parse((await getState("engine_channels")) ?? "{}"); } catch { CHANNELS = {}; }
+  try { ROLES = JSON.parse((await getState("ping_roles")) ?? "{}"); } catch { ROLES = {}; }
+}
+// a role ping if that role is set up (members choose their pings), else @everyone as before
+function pingOf(key: string): { text: string; allowed: Record<string, unknown> } {
+  return ROLES[key] ? { text: `<@&${ROLES[key]}>`, allowed: { parse: [], roles: [ROLES[key]] } } : { text: "@everyone", allowed: { parse: ["everyone"] } };
+}
+const LANES: Record<string, { head: string; color: number; ch?: string; ping?: string }> = {
+  flip: { head: "🔥 SHOP FLIP", color: 0xE74C3C, ping: "shop" },
+  watch: { head: "🧾 Small one", color: 0x95A5A6 },
+  error: { head: "🎟️ PRICE ERROR?", color: 0x9B59B6, ch: "errors", ping: "errors" },
+  more: { head: "🛍️ FLIP", color: 0xE67E22, ch: "more", ping: "more" },
+  more_watch: { head: "🧾 Small one", color: 0x95A5A6, ch: "more" },
+  lego_hold: { head: "🧱 RETIRING LEGO: buy and hold", color: 0xF1C40F, ch: "more" },
+};
+function card(d: Deal, a: Read, c: Check, p: ReturnType<typeof profitOf>, lane: string, test = false, lego?: Lego) {
+  const L = LANES[lane] ?? LANES.watch;
   const fields = [
     { name: "Buy", value: `${money(p.cost)} at ${d.merchant || "shop"}${a.condition !== "new" ? ` (${a.condition})` : ""}`, inline: true },
-    { name: "eBay quick-sale", value: `${money(c.resale)} (near the cheapest of ${c.n} UK listings, lowest ${money(c.low)})${c.capped ? " · capped near shop price" : ""}${c.from_book ? ` · 📒 price book, checked ${c.from_book}` : ""}`, inline: true },
-    { name: "Profit", value: `**${money(p.privateP)}** private · ${money(p.businessP)} as business\n(after ~${money(p.post)} postage)`, inline: true },
+    { name: "eBay quick-sale", value: c.n ? `${money(c.resale)} (near the cheapest of ${c.n}${c.n >= 90 ? "+" : ""} UK listings, lowest ${money(c.low)})${c.capped ? " · capped near shop price" : ""}${c.from_book ? ` · 📒 price book, checked ${c.from_book}` : ""}` : "no quick-sale price yet", inline: true },
+    { name: "Profit", value: lane === "lego_hold" ? "Not a quick flip: see below" : `**${money(p.privateP)}** private · ${money(p.businessP)} as business\n(after ~${money(p.post)} postage + eBay fees)`, inline: true },
   ];
+  if (lego) fields.push({ name: "🧱 Retiring set", value: `LEGO ${lego.set_no} ${lego.name}: shop price ${money(Number(lego.rrp))}, so this is **${Math.round((1 - (d.price ?? 0) / Number(lego.rrp)) * 100)}% off**. ${new Date(lego.retires) > new Date() ? `Due to stop being made ${new Date(lego.retires).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}` : "No longer being made"}. Sealed retired sets often climb over 1-3 years, but it's slow and not certain.`, inline: false });
+  if (!["lego_hold", "watch", "more_watch"].includes(lane) && a.condition === "new" && c.n >= 20 && !a.catches.some((x) => /account|limited|in-store|membership/i.test(x))) {
+    fields.push({ name: "📦 Good for several", value: `Busy market (${c.n}${c.n >= 90 ? "+" : ""} listed), so you could shift more than one. 3 sold ≈ **${money(p.privateP * 3)}**.`, inline: false });
+  }
   if (a.catches.length) fields.push({ name: "Catches", value: a.catches.map((x) => x.toUpperCase()).join(" · "), inline: false });
-  fields.push({ name: "Check before buying", value: `[eBay sold prices](${c.sold_url}) · [deal page](${d.link})${lane === "error" ? "\nPrice errors are often cancelled: buy only what you're happy to have refunded." : ""}`, inline: false });
-  const ping = (lane === "flip" || lane === "error") && !test;
+  fields.push({ name: "Check before buying", value: `[eBay sold prices](${c.sold_url}) · [${d.source === "camel" ? "Amazon page" : "deal page"}](${d.link})${lane === "error" ? "\nPrice errors are often cancelled: buy only what you're happy to have refunded." : ""}${d.source === "camel" ? "\nCheck it's sold by Amazon and new, not a marketplace seller." : ""}`, inline: false });
+  const ping = !!L.ping && !test, pg = L.ping ? pingOf(L.ping) : null;
   return {
-    content: ping ? `@everyone ${head}: ${a.product} · ${money(p.privateP)} profit` : (test ? "🧪 Test card (not a real alert)" : undefined),
-    allowed_mentions: { parse: ping ? ["everyone"] : [] },
+    content: ping ? `${pg!.text} ${L.head}: ${a.product} · ${money(p.privateP)} profit` : (test ? "🧪 Test card (not a real alert)" : undefined),
+    allowed_mentions: ping ? pg!.allowed : { parse: [] },
     flags: ping ? 0 : 4096,
     embeds: [{
-      title: `${head} · ${a.product}`.slice(0, 250), url: d.link, color, fields,
-      footer: { text: `Hot UK Deals${d.posted_at ? ` · ${ago(d.posted_at)}` : ""} · read by AI, priced on ${c.from_book ? "saved" : "live"} eBay listings${test ? " · TEST" : ""}` },
+      title: `${L.head} · ${a.product}`.slice(0, 250), url: d.link, color: L.color, fields,
+      ...(d.img ? { thumbnail: { url: d.img } } : {}),
+      footer: { text: `${SRC_NAME[d.source] ?? d.source}${d.heat ? ` · ${d.heat}°` : ""}${d.posted_at ? ` · ${ago(d.posted_at, d.source)}` : ""} · read by AI, priced on ${c.from_book ? "saved" : "live"} eBay listings${test ? " · TEST" : ""}` },
       timestamp: new Date().toISOString(),
     }],
   };
+}
+function restockCard(d: Deal, r: Restock, test = false) {
+  const ping = r.privateP >= CFG.restockPing && !test, pg = pingOf("restocks");
+  const q = r.w.sold_query ?? r.w.name;
+  return {
+    content: ping ? `${pg.text} 🎮 IN STOCK: ${r.w.name} at ${money(d.price!)} · ~${money(r.privateP)} profit each` : (test ? "🧪 Test card (not a real alert)" : undefined),
+    allowed_mentions: ping ? pg.allowed : { parse: [] }, flags: ping ? 0 : 4096,
+    embeds: [{
+      title: `🎮 IN STOCK · ${r.w.name} · ${d.merchant || "shop"}`.slice(0, 250), url: d.link, color: 0x2ECC71,
+      description: d.title.slice(0, 300),
+      fields: [
+        { name: "Buy", value: `**${money(d.price!)}** at ${d.merchant || "shop"} (normal ${money(Number(r.w.rrp))})`, inline: true },
+        { name: "Sells new on eBay", value: `~${money(Number(r.w.resale))}${r.extra ? ` + ~${money(r.extra)} for ${r.extraWhat}` : ""}\n(sold prices checked ${new Date(r.w.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
+        { name: "Profit each", value: `**~${money(r.privateP)}** private · ~${money(r.businessP)} as business`, inline: true },
+        { name: "How to do it", value: `Keep it sealed, list it the same day, ship the box as it came. Shops limit how many you can order.\n[deal page](${d.link}) · [eBay sold prices](${soldUrl(q, "new")})`, inline: false },
+      ],
+      ...(d.img ? { thumbnail: { url: d.img } } : {}),
+      footer: { text: `${SRC_NAME[d.source] ?? d.source}${d.posted_at ? ` · ${ago(d.posted_at, d.source)}` : ""} · may already be out of stock${test ? " · TEST" : ""}` },
+      timestamp: new Date().toISOString(),
+    }],
+  };
+}
+// Discord API as the Flip Tracker bot (new channels need no webhook)
+async function botApi(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; j: any }> {
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(`https://discord.com/api/v10${path}`, { method, headers: { Authorization: `Bot ${BOT()}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const t = await r.text(); let j: any = null; try { j = t ? JSON.parse(t) : null; } catch { j = t.slice(0, 300); }
+    if (r.status === 429 && i === 0) { await new Promise((res) => setTimeout(res, (Number(j?.retry_after ?? 2) + 0.5) * 1000)); continue; }
+    return { ok: r.ok, status: r.status, j };
+  }
+  return { ok: false, status: 429, j: null };
+}
+// returns "<channel>:<message>" for bot posts, or the plain message id for webhook posts
+async function postLane(ch: string | undefined, payload: unknown): Promise<string | null> {
+  const id = ch ? CHANNELS[ch] : undefined;
+  if (id && BOT()) {
+    const r = await botApi("POST", `/channels/${id}/messages`, payload);
+    if (r.ok) return `${id}:${r.j?.id}`;
+    AI_ERR.push(`discord ${ch} HTTP ${r.status}`);       // fall through to the old channel so a deal is never lost
+  }
+  return await postDiscord(payload);
 }
 async function postDiscord(payload: unknown): Promise<string | null> {
   const url = WEBHOOK();
@@ -426,8 +633,63 @@ async function postDiscord(payload: unknown): Promise<string | null> {
   return (await r.json().catch(() => ({}))).id ?? null;
 }
 
+// ---------------- LEGO retiring list ----------------
+type Lego = { set_no: string; name: string; rrp: number; retires: string };
+async function legoOf(d: Deal): Promise<Lego | null> {
+  if (!/lego/i.test(d.title) || d.price === null) return null;
+  const nums = [...new Set(d.title.match(/\b\d{5,6}\b/g) ?? [])];
+  if (!nums.length) return null;
+  const rows: Lego[] = (await sb(`lego_retiring?select=*&set_no=in.(${nums.join(",")})`).catch(() => [])) ?? [];
+  return rows.length === 1 ? rows[0] : null;             // two sets in one title: can't tell which price is which
+}
+
+// ---------------- easy cash ----------------
+const MONEY_PROMPT = `You pick out easy-money offers for ordinary UK adults. Today is {TODAY}. For each offer return one JSON object:
+- "i": number given
+- "keep": true only if the person ends up with at least £10 of cash, cashback or gift card value (or a real £10+ freebie) for little work, and it is open to most people. Cashback-site bonuses for spending at a shop that resellers use (Argos, eBay, Currys, Very, John Lewis, LEGO, Boots, Smyths, Amazon, AO) also count.
+  keep = false for betting, casino, lotteries, loans, credit cards, crypto, trading, investing, insurance, contracts, paid subscriptions, anything for one shop's existing account holders only, plain sales, news stories and vague chat.
+- "name": what it is in at most 9 words
+- "value": £ the person gains (number)
+- "do": what to do, at most 30 words, plain English
+- "catch": the main condition, at most 18 words, or ""
+Use only what the text says. Never invent amounts, dates or conditions.
+Reply with JSON only: {"deals": [ ... ]}
+
+OFFERS
+`;
+async function runMoney(items: Deal[], write: boolean, log: string[]): Promise<void> {
+  const res = await gemini(MONEY_PROMPT.replace("{TODAY}", ukDate()) + items.map((d, i) => `#${i} | ${d.title} | site: ${d.merchant || "?"} | ${d.desc.slice(0, 500)}`).join("\n"), 3000);
+  let arr: any[] = [];
+  try { const t = (res?.text ?? "").replace(/```(json)?/g, ""); const j = JSON.parse(t.slice(Math.min(...[t.indexOf("{"), t.indexOf("[")].filter((x) => x >= 0)), Math.max(t.lastIndexOf("}"), t.lastIndexOf("]")) + 1)); arr = Array.isArray(j) ? j : (j.deals ?? []); }
+  catch { log.push("💷 money read failed: retries next run"); return; }
+  for (const [i, d] of items.entries()) {
+    const a = arr.find((x) => parseInt(String(x.i).replace(/\D/g, ""), 10) === i);
+    const good = !!a?.keep && Number(a.value) >= 10;
+    let msg: string | null = null;
+    if (good && write) {
+      msg = await postLane("money", { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{
+        title: `💷 ${money(Number(a.value))} · ${String(a.name ?? d.title)}`.slice(0, 250), url: d.link, color: 0x1ABC9C,
+        fields: [{ name: "What to do", value: String(a.do || "Open the link for the steps.").slice(0, 500), inline: false },
+          ...(a.catch ? [{ name: "Catch", value: String(a.catch).slice(0, 300), inline: false }] : []),
+          { name: "Link", value: `[full details](${d.link})`, inline: false }],
+        footer: { text: `${SRC_NAME[d.source] ?? d.source}${d.posted_at ? ` · ${ago(d.posted_at)}` : ""} · read by AI: check the terms on the site itself` }, timestamp: new Date().toISOString() }] });
+      log.push(`💷 ${d.title.slice(0, 60)}`);
+    }
+    if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: good ? "posted" : "money_out", lane: good ? "money" : null,
+      reason: good ? "easy cash" : "AI: not easy cash", profit: good ? Number(a.value) : null, msg_id: msg, ai: { deal: d, money: a ?? null }, updated_at: new Date().toISOString() }) });
+  }
+}
+const moneyKey = (d: Deal) => "money|" + norm(d.title).replace(/ ?- ?(first|1st) [\d,]+ (opt|claim|user).*$/, "").replace(/[^a-z0-9£]+/g, " ").trim();
+function isMoney(d: Deal): boolean {
+  if (!CFG.money || d.source !== "hukd") return false;
+  const t = norm(d.title);
+  if (MONEY_NO.test(t) || !MONEY.test(t)) return false;
+  if (MONEY_SHOPS.test(d.merchant) || /quidco|topcashback/.test(t)) return RESELL_SHOPS.test(t) && Number(t.match(/£ ?(\d+) bonus/)?.[1] ?? 0) >= 10;
+  return /finance|services|broadband/i.test(d.category) || /bank|current account|switch/.test(t);
+}
+
 // ---------------- the pipeline ----------------
-type Trace = { id: string; title: string; price: number | null; stage: string; reason: string; ai?: Read; check?: Check; profit?: unknown; lane?: string | null };
+type Trace = { id: string; title: string; price: number | null; stage: string; reason: string; ai?: Read; check?: Check; profit?: unknown; lane?: string | null; pkey?: string };
 
 // get a price for one deal: fresh book entry -> live eBay (saved to the book) -> stale book entry -> nothing (waits)
 type Priced = { c: Check; src: "book" | "ebay" | "stale_book"; key?: string } | null;
@@ -443,15 +705,30 @@ async function getPrice(a: Read, book: Book, token: string | null, canCall: bool
   return null;
 }
 
+// same product at about the same price already posted in the last 36 h? (two people post it, or Amazon drop + HUKD post)
+async function alreadyPosted(pkey: string, price: number): Promise<boolean> {
+  const since = new Date(Date.now() - 36 * 3600_000).toISOString();
+  const rows: { price: number | null }[] = (await sb(`shop_deals?select=price&stage=eq.posted&pkey=eq.${encodeURIComponent(pkey)}&updated_at=gte.${since}&limit=5`).catch(() => [])) ?? [];
+  return rows.some((r) => r.price === null || price >= Number(r.price) * 0.95);
+}
 async function routeAndPost(d: Deal, a: Read, c0: Check, opts: { post: boolean; test: boolean }): Promise<Trace> {
   const c = { ...c0 };
-  // new items: eBay buyers won't pay much over the shop price, so asking prices above ~RRP+15% are not trusted
-  if (a.condition === "new" && a.rrp > 0 && c.resale > a.rrp * 1.15) { c.resale = Math.round(a.rrp * 1.15); c.capped = true; }
+  // new items: eBay buyers won't pay much over the shop price, so asking prices above ~RRP+15% are not trusted.
+  // Not for memory-shortage items (they really do sell over the old shop price) or when the AI's shop price is below today's price.
+  if (a.condition === "new" && a.rrp > a.price && c.resale > a.rrp * 1.15 && !shortage(d, a)) { c.resale = Math.round(a.rrp * 1.15); c.capped = true; }
   const p = profitOf(a, c);
-  const { lane, why } = laneOf(a, d, c, p);
-  const t: Trace = { id: d.id, title: d.title, price: d.price, stage: lane ? "posted" : "ebay_out", reason: why, ai: a, check: c, profit: p, lane };
+  let { lane, why } = laneOf(a, d, c, p);
+  let lego: Lego | null = null;
+  if (/lego/i.test(d.title)) {
+    lego = await legoOf(d);
+    if (lego && !(d.price! <= Number(lego.rrp) * CFG.legoHoldPct && Number(lego.rrp) >= 40)) lego = null;
+    if (lego && (!lane || lane === "more_watch")) { lane = "lego_hold"; why = "retiring set, big discount"; }
+  }
+  const pkey = mkeyOf(a) ?? bookKey(a);
+  const t: Trace = { id: d.id, title: d.title, price: d.price, stage: lane ? "posted" : "ebay_out", reason: why, ai: a, check: c, profit: p, lane, pkey };
+  if (lane && opts.post && !opts.test && await alreadyPosted(pkey, a.price)) { t.stage = "dupe"; t.reason = "same product posted in the last 36h"; t.lane = null; return t; }
   if (lane && opts.post) {
-    const msg = await postDiscord(card(d, a, c, p, lane, opts.test));
+    const msg = await postLane(LANES[lane]?.ch, card(d, a, c, p, lane, opts.test, lego ?? undefined));
     (t as Trace & { msg_id?: string | null }).msg_id = msg;
   } else if (lane) t.stage = "would_post";
   return t;
@@ -460,12 +737,15 @@ async function routeAndPost(d: Deal, a: Read, c0: Check, opts: { post: boolean; 
 const secsSince = (iso: string | null) => iso ? Math.round((Date.now() - new Date(iso).getTime()) / 1000) : null;
 
 async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
+  await loadChannels();
   const write = mode === "run";
   const traces: Trace[] = [];
   let fresh: Deal[] = [];
-  for (const [name, read] of Object.entries(SOURCES)) {
-    try { fresh = fresh.concat(await read()); log.push(`${name}: ${fresh.length} items`); }
-    catch (e) { log.push(`❌ ${name}: ${(e as Error).message}`); await noteFailure(name, (e as Error).message, write); }
+  const names = sourcesNow(mode === "dry");
+  const got0 = await Promise.all(names.map((n) => SOURCES[n]().then((x) => ({ x, e: null as string | null })).catch((e) => ({ x: [] as Deal[], e: (e as Error).message }))));
+  for (const [i, n] of names.entries()) {
+    if (got0[i].e) { log.push(`❌ ${n}: ${got0[i].e}`); await noteFailure(n, got0[i].e!, write); }
+    else { fresh = fresh.concat(got0[i].x); log.push(`${n}: ${got0[i].x.length} items`); if (write && n !== "hukd") OKSRC.push(n); }
   }
   let seen = new Set<string>();
   if (write && fresh.length) {
@@ -475,14 +755,31 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
   const newDeals = fresh.filter((d) => !seen.has(d.id));
   const passed: Deal[] = [];
   const rows: Record<string, unknown>[] = [];
+  const watch = newDeals.length ? await loadWatch() : [];
+  const restocks: { d: Deal; r: Restock }[] = [], moneyNew: Deal[] = [];
   for (const d of newDeals) {
-    const why = gate(d);
     const base = { id: d.id, source: d.source, title: d.title, link: d.link, merchant: d.merchant, price: d.price, category: d.category, posted_at: d.posted_at };
+    const rs = matchRestock(d, watch);
+    if (rs) { restocks.push({ d, r: rs }); rows.push({ ...base, stage: "restock", reason: rs.w.id, ai: { deal: d } }); continue; }
+    if (isMoney(d)) { d.kind = "money"; moneyNew.push(d); rows.push({ ...base, stage: "pending_money", reason: null, ai: { deal: d } }); continue; }
+    const why = gate(d);
     if (why) { rows.push({ ...base, stage: "gate_out", reason: why, ai: null }); traces.push({ id: d.id, title: d.title, price: d.price, stage: "gate_out", reason: why }); }
     else { passed.push(d); rows.push({ ...base, stage: "pending_ai", reason: d.glitchWords ? "price-error words" : null, ai: { deal: d } }); }
   }
   if (write && rows.length) await sb("shop_deals?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(rows) });
 
+  // console restocks first: no AI, no eBay call
+  for (const { d, r } of restocks) {
+    const key = `restock|${r.w.id}|${(d.merchant || "shop").toLowerCase()}`;
+    try {
+      const dupe = write && await alreadyPosted(key, d.price!);
+      const msg = write && !dupe ? await postLane("restocks", restockCard(d, r)) : null;
+      traces.push({ id: d.id, title: d.title, price: d.price, stage: dupe ? "dupe" : write ? "posted" : "would_post", reason: `${r.w.name} in stock`, lane: "restock", profit: r });
+      log.push(`🎮 ${r.w.name} ${money(d.price!)} at ${d.merchant}: ~${money(r.privateP)} each${dupe ? " (already posted)" : ""}`);
+      if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: dupe ? "dupe" : "posted", lane: dupe ? null : "restock", reason: `${r.w.name} in stock`, resale: Number(r.w.resale) + r.extra,
+        profit: r.privateP, msg_id: msg, pkey: key, updated_at: new Date().toISOString() }) });
+    } catch (e) { log.push(`❌ restock ${d.title.slice(0, 40)}: ${(e as Error).message}`); }
+  }
   let pending: Deal[] = passed;
   if (write) {
     const rowsP = await sb(`shop_deals?select=ai,first_seen&stage=eq.pending_ai&order=first_seen.asc&limit=${CFG.aiBatchMax * 2}`) ?? [];
@@ -499,6 +796,16 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
   }
   pending.sort((x, y) => Number(y.glitchWords) - Number(x.glitchWords));
   pending = pending.slice(0, CFG.aiBatchMax);
+  // eBay budget first: it decides how strict the maths gate has to be
+  let token: string | null = null, budget = 0, engineLeft = CFG.ebayPerDay;
+  if (pending.length || write) {
+    token = await ebayToken();
+    const today = write ? await ebayCallsToday() : 0;
+    const mine = write ? Number(JSON.parse((await getState("engine_ebay_today")) ?? "{}")[usageDay()] ?? 0) : 0;
+    engineLeft = Math.min(CFG.ebayPerDay - mine, CFG.ebayDayStop - today);
+    budget = Math.min(CFG.ebayPerRun, engineLeft);
+    if (budget <= 0) log.push(`⚠️ eBay budget used (engine ${mine}/${CFG.ebayPerDay}, account ${today}): only price-book prices`);
+  }
   const toPrice: { d: Deal; a: Read }[] = [];
   const timing: Record<string, Record<string, unknown>> = {};
   if (pending.length) {
@@ -513,7 +820,7 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
         const a = reads.get(d.id);
         if (!a) continue;
         timing[d.id] = { ...timing[d.id], ai_s: secsSince(d.posted_at), ai_model: got.model };
-        const why = mathsGate(d, a);
+        const why = mathsGate(d, a, engineLeft < CFG.mathsGateBelow);
         if (why) {
           traces.push({ id: d.id, title: d.title, price: d.price, stage: a.keep ? "maths_out" : "ai_out", reason: why, ai: a });
           if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: a.keep ? "maths_out" : "ai_out", reason: why, ai: { deal: d, read: a, timing: timing[d.id] }, updated_at: new Date().toISOString() }) });
@@ -525,20 +832,13 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
     }
   }
   if (write) {
+    // a deal that waited 3+ hours for a price is stale news: drop it instead of pinging late
+    await sb(`shop_deals?stage=eq.wait_ebay&first_seen=lt.${new Date(Date.now() - 3 * 3600_000).toISOString()}`, { method: "PATCH", body: JSON.stringify({ stage: "error", reason: "no eBay price in time", updated_at: new Date().toISOString() }) });
     const waiting = await sb(`shop_deals?select=ai&stage=eq.wait_ebay&order=first_seen.asc&limit=20`) ?? [];
     const have = new Set(toPrice.map((x) => x.d.id));
     for (const w of waiting) if (w.ai?.read && !have.has(w.ai.deal.id)) toPrice.push({ d: w.ai.deal, a: w.ai.read });
   }
-  let token: string | null = null;
-  let budget = 0;
-  if (toPrice.length || write) {
-    token = await ebayToken();
-    const today = write ? await ebayCallsToday() : 0;
-    const mine = write ? Number(JSON.parse((await getState("engine_ebay_today")) ?? "{}")[usageDay()] ?? 0) : 0;
-    budget = Math.min(CFG.ebayPerRun, CFG.ebayPerDay - mine, CFG.ebayDayStop - today);
-    if (toPrice.length && !token) log.push("⚠️ eBay token not fresh: only price-book prices this run");
-    if (toPrice.length && budget <= 0) log.push(`⚠️ eBay budget used (engine ${mine}/${CFG.ebayPerDay}, account ${today}): only price-book prices`);
-  }
+  if (toPrice.length && !token) log.push("⚠️ eBay token not fresh: only price-book prices this run");
   if (toPrice.length) {
     const book = await loadBook(toPrice.map((x) => x.a)).catch((e) => { log.push(`book: ${e.message}`); return { byKey: new Map(), byM: new Map() } as Book; });
     const hits: string[] = [];
@@ -555,7 +855,7 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
         if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({
           stage: t.stage, reason: t.reason, resale: t.check?.resale, ebay_n: t.check?.n,
           profit: (t.profit as { privateP: number })?.privateP, lane: t.lane,
-          msg_id: (t as Trace & { msg_id?: string }).msg_id ?? null, ai: { deal: d, read: a, check: t.check, timing: tm }, updated_at: new Date().toISOString() }) });
+          msg_id: (t as Trace & { msg_id?: string }).msg_id ?? null, pkey: t.pkey ?? null, ai: { deal: d, read: a, check: t.check, timing: tm }, updated_at: new Date().toISOString() }) });
       } catch (e) {
         log.push(`❌ ${d.title.slice(0, 40)}: ${(e as Error).message}`);
         if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: "error", reason: (e as Error).message.slice(0, 200), updated_at: new Date().toISOString() }) });
@@ -565,6 +865,19 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
     log.push(`📒 price book: ${nb} from book, ${ne} live/waiting`);
     if (write && hits.length) await sb("rpc/price_book_hit", { method: "POST", body: JSON.stringify({ p_keys: hits }) }).catch(() => {});
   }
+  // easy cash: not urgent, so it goes after the flips
+  let cash: Deal[] = moneyNew;
+  if (write) cash = ((await sb(`shop_deals?select=ai&stage=eq.pending_money&order=first_seen.asc&limit=15`)) ?? []).map((r: { ai: { deal: Deal } }) => r.ai.deal);
+  if (cash.length && write) {
+    const uniq: Deal[] = [];
+    for (const d of cash) {
+      const k = moneyKey(d);
+      const dupe = uniq.some((x) => moneyKey(x) === k) || await alreadyPosted(k, 0).catch(() => false) || (await sb(`shop_deals?select=id&pkey=eq.${encodeURIComponent(k)}&id=neq.${encodeURIComponent(d.id)}&first_seen=gte.${new Date(Date.now() - 7 * 86400000).toISOString()}&limit=1`).catch(() => []))?.length;
+      await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ pkey: k, ...(dupe ? { stage: "dupe", reason: "same offer seen this week" } : {}) }) });
+      if (!dupe) uniq.push(d);
+    }
+    if (uniq.length) await runMoney(uniq, write, log);
+  } else for (const d of cash) traces.push({ id: d.id, title: d.title, price: d.price, stage: "would_check_money", reason: "easy cash candidate" });
   // timed refresh: re-check stale book entries with spare eBay calls (after posting, so it never slows a deal)
   if (write && CFG.useBook && token && budget > 0) await refreshBook(token, budget, log).catch((e) => log.push(`book refresh: ${e.message}`));
   return traces;
@@ -614,6 +927,7 @@ async function saveUsage() {
     await setState("engine_ebay_today", JSON.stringify({ [usageDay()]: (st[usageDay()] ?? 0) + USAGE.ebay }));
   }
 }
+const OKSRC: string[] = [];
 async function noteFailure(source: string, msg: string, write: boolean) {
   if (!write) return;
   const key = `engine_fail_${source}`;
@@ -622,7 +936,7 @@ async function noteFailure(source: string, msg: string, write: boolean) {
   if (n === 10) await postDiscord({ content: `⚠️ Deal engine: can't read ${source} (10 tries in a row): ${msg}`, flags: 4096 }).catch(() => {});
 }
 async function clearFailures() {
-  for (const s of Object.keys(SOURCES)) {
+  for (const s of ["hukd", ...OKSRC]) {
     if ((await getState(`engine_fail_${s}`)) !== "0") await setState(`engine_fail_${s}`, "0");
   }
 }
@@ -634,9 +948,10 @@ async function recapIfDue() {
   const c = (f: (r: { stage: string; lane: string | null }) => boolean) => rows.filter(f).length;
   const read = rows.length, tech = read - c((r) => r.stage === "gate_out"), kept = c((r) => !["gate_out", "ai_out", "pending_ai"].includes(r.stage));
   const priced = c((r) => ["posted", "ebay_out", "error"].includes(r.stage));
-  const flips = c((r) => r.lane === "flip"), errs = c((r) => r.lane === "error"), small = c((r) => r.lane === "watch");
+  const flips = c((r) => r.lane === "flip"), errs = c((r) => r.lane === "error"), small = c((r) => r.lane === "watch" || r.lane === "more_watch");
+  const more = c((r) => r.lane === "more"), rest = c((r) => r.lane === "restock"), lego = c((r) => r.lane === "lego_hold"), cash = c((r) => r.lane === "money");
   await postDiscord({ flags: 4096, embeds: [{ title: "📋 Shop deals: last 24 hours", color: 0x5865F2,
-    description: `Read **${read}** deals → **${tech}** tech → AI kept **${kept}** → **${priced}** priced\n🔥 ${flips} flips · 🎟️ ${errs} price errors · 🧾 ${small} small ones` }] });
+    description: `Read **${read}** deals → **${tech}** worth a look → AI kept **${kept}** → **${priced}** priced\n🔥 ${flips} tech flips · 🛍️ ${more} other flips · 🎮 ${rest} console restocks · 🎟️ ${errs} price errors · 🧱 ${lego} retiring LEGO · 💷 ${cash} easy cash · 🧾 ${small} small ones` }] });
 }
 
 // ---------------- health, model list + single-deal test ----------------
@@ -664,6 +979,10 @@ async function health(post: boolean) {
   } catch (e) { h.price_book = `FAIL ${(e as Error).message}`; }
   try { h.ebay_calls_today = await ebayCallsToday(); h.engine_ebay_today = JSON.parse((await getState("engine_ebay_today")) ?? "{}")[usageDay()] ?? 0; } catch { /* */ }
   h.last_run = await getState("engine_last_run").catch(() => null);
+  try { h.camel = `ok: ${(await getFeed("https://uk.camelcamelcamel.com/top_drops/feed?bn=electronics-photo")).length} Amazon drops in feed`; } catch (e) { h.camel = `FAIL ${(e as Error).message}`; }
+  try { h.hot = `ok: ${(await readHot()).length} going viral right now`; } catch (e) { h.hot = `FAIL ${(e as Error).message}`; }
+  await loadChannels();
+  h.channels = CHANNELS; h.ping_roles = Object.keys(ROLES); h.restock_watch = (await loadWatch()).length; h.ebay_limit = await getState("ebay_limit").catch(() => null);
   return h;
 }
 async function models() {
@@ -691,6 +1010,12 @@ async function testOne(body: Record<string, unknown>, post: boolean) {
     merchant: String(body.merchant ?? ""), price: body.price != null ? Number(body.price) : null, category: String(body.category ?? "Electronics"),
     posted_at: null, desc: String(body.description ?? ""), glitchWords: false };
   d.glitchWords = GLITCH.test(norm(`${d.title} ${d.desc}`));
+  await loadChannels();
+  if (body.source) d.source = String(body.source);
+  if (body.was) d.was = Number(body.was);
+  const rs = matchRestock(d, await loadWatch());
+  if (rs) { const pay = restockCard(d, rs, true); return { restock: rs, card: pay, msg: post ? await postLane("restocks", pay) : null }; }
+  if (d.source === "test" && isMoney({ ...d, source: "hukd" })) return { money: true, key: moneyKey(d) };
   const trace: Record<string, unknown> = { gate: gate(d) ?? "pass" };
   if (trace.gate !== "pass") return trace;
   if (Array.isArray(body.models)) CFG.aiModels = body.models.map(String);
@@ -721,6 +1046,41 @@ async function testOne(body: Record<string, unknown>, post: boolean) {
   return { ...trace, check: t.check, profit: t.profit, lane: t.lane, result: t.reason };
 }
 
+// ---------------- owner tools for the Discord server (JWT-protected like every mode here) ----------------
+const GUILD = "1567311167477518338";
+async function discordAdmin(b: Record<string, any>): Promise<unknown> {
+  if (!BOT()) return { error: "no DISCORD_BOT_TOKEN" };
+  switch (b.action) {
+    case "state": {
+      const [roles, me, ch] = await Promise.all([botApi("GET", `/guilds/${GUILD}/roles`), botApi("GET", `/applications/@me`), botApi("GET", `/guilds/${GUILD}/channels`)]);
+      const mem = await botApi("GET", `/guilds/${GUILD}/members/${me.j?.id}`);
+      return { roles: (roles.j ?? []).map((r: any) => ({ id: r.id, name: r.name, pos: r.position, perms: r.permissions, managed: r.managed, mentionable: r.mentionable })), my_roles: mem.j?.roles,
+        channels: (ch.j ?? []).map((c: any) => ({ id: c.id, name: c.name, type: c.type, parent: c.parent_id, pos: c.position })) };
+    }
+    case "roles": {                                      // [{key, name, color}] -> creates missing ones, saves ids in ping_roles
+      const have = (await botApi("GET", `/guilds/${GUILD}/roles`)).j ?? [];
+      const ids: Record<string, string> = JSON.parse((await getState("ping_roles")) ?? "{}"), res: unknown[] = [];
+      for (const r of b.roles ?? []) {
+        let x = have.find((h: any) => h.name === r.name);
+        if (!x) { const c = await botApi("POST", `/guilds/${GUILD}/roles`, { name: r.name, permissions: "0", color: r.color ?? 0, mentionable: true, hoist: false }); x = c.ok ? c.j : null; res.push({ name: r.name, status: c.status }); }
+        if (x) ids[r.key] = x.id;
+      }
+      if (b.save !== false) await setState("ping_roles", JSON.stringify(ids));
+      return { ids, res };
+    }
+    case "find_members": { const r = await botApi("GET", `/guilds/${GUILD}/members/search?limit=25&query=${encodeURIComponent(b.query ?? "")}`); return (r.j ?? []).map?.((m: any) => ({ id: m.user.id, name: m.user.username, bot: !!m.user.bot, roles: m.roles })) ?? r; }
+    case "assign": { const out: unknown[] = []; for (const u of b.users ?? []) for (const r of b.roles ?? []) out.push((await botApi("PUT", `/guilds/${GUILD}/members/${u}/roles/${r}`)).status); return out; }
+    case "say": return await botApi("POST", `/channels/${b.channel}/messages`, b.payload);
+    case "edit": return await botApi("PATCH", `/channels/${b.channel}/messages/${b.message}`, b.payload);
+    case "pin": return await botApi("PUT", `/channels/${b.channel}/pins/${b.message}`);
+    case "delete": return await botApi("DELETE", `/channels/${b.channel}/messages/${b.message}`);
+    case "channel": return await botApi("POST", `/guilds/${GUILD}/channels`, b.payload);
+    case "channel_edit": return await botApi("PATCH", `/channels/${b.channel}`, b.payload);
+    case "messages": { const r = await botApi("GET", `/channels/${b.channel}/messages?limit=${b.limit ?? 5}`); return (r.j ?? []).map?.((m: any) => ({ id: m.id, at: m.timestamp, by: m.author?.username, text: (m.content ?? "").slice(0, 200), embed: m.embeds?.[0]?.title })) ?? r; }
+  }
+  return { error: "unknown action" };
+}
+
 // ---------------- entry ----------------
 Deno.serve(async (req) => {
   const u = new URL(req.url);
@@ -731,11 +1091,16 @@ Deno.serve(async (req) => {
   let locked = false;
   try {
     try { Object.assign(CFG, JSON.parse((await getState("engine_config")) ?? "{}")); } catch { log.push("⚠️ engine_config ignored (bad JSON)"); }
+    // the scanner checks eBay's real daily limit and saves it; a bigger limit is used straight away
+    const lim = Number((await getState("ebay_limit").catch(() => null)) ?? 0);
+    if (lim >= 9000) { CFG.ebayDayStop = Math.round(lim * 0.95); CFG.ebayPerDay = Math.max(CFG.ebayPerDay, 1500); CFG.bookRefreshPerDay = 200; }
     await loadExhausted();
     let out: unknown;
-    if (mode === "unpost") {
+    if (mode === "discord") out = await discordAdmin(await req.json().catch(() => ({})));
+    else if (mode === "unpost") {
       const id = u.searchParams.get("msg") ?? "";
-      const r = await fetch(`${WEBHOOK()}/messages/${id}`, { method: "DELETE" });
+      const [ch, m] = id.split(":");
+      const r = m ? await botApi("DELETE", `/channels/${ch}/messages/${m}`) : await fetch(`${WEBHOOK()}/messages/${id}`, { method: "DELETE" });
       if (r.ok) await sb(`shop_deals?msg_id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ stage: "ebay_out", lane: null, reason: "card removed (bad price data)", updated_at: new Date().toISOString() }) });
       out = { deleted: r.ok, status: r.status };
     } else if (mode === "health") out = await health(post);
@@ -778,3 +1143,6 @@ Deno.serve(async (req) => {
     if (locked) await releaseLock();
   }
 });
+
+// for tests (tools/edge/engine_test.mjs)
+export const _t = { gate, matchRestock, isMoney, moneyKey, netSale, buyerFee, profitOf, laneOf, mathsGate, card, restockCard, extrasOf, sourcesNow, readCamel, readHot, mkeyOf };

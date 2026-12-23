@@ -488,7 +488,7 @@ def check18(name, got, want):
 _on = sorted(x["id"] for x in s.CONFIG["categories"] if x.get("enabled"))
 check18("on: PS5 Pro, Quest 3, Xbox Series X + S, standard PS5 (offers), Switch 2 + Steam Deck (19 Nov, via the console sweep)", _on, ["ps5", "ps5pro", "quest3", "steamdeck", "switch2", "xboxss", "xboxsx"])
 _xb = CATS["xboxsx"]
-check18("Xbox disc target clears £60 at a typical sale", s.cat_target(_xb, _xb["models"][1]), 484.8)   # 25 Nov prices (typical £585, min £60); was 380.32
+check18("Xbox disc target clears £60 at a typical sale", s.cat_target(_xb, _xb["models"][1]), 465.2)   # 23 Dec prices (typical £555, min £60); was 484.8
 r = run("xboxsx", item("Xbox Series X 1TB console with controller", 340, fb=200), details())
 check18("Xbox deal needs £75 (price band) and clears the £60 floor", (r["required_profit"], r["safe_profit"] >= 60), (75, True))
 check18("Xbox £1 over target: no offer alert in #deals (goes to #send-an-offer lane)", s.for_deals(run("xboxsx", {**item("Xbox Series X 1TB console with controller", 498, fb=200), "buyingOptions": ["FIXED_PRICE", "BEST_OFFER"]}, details()) or {}), False)
@@ -695,7 +695,7 @@ _pm = _p5["models"][1]
 r = run("ps5", _bo(item("Sony PS5 Slim Disc console with controller", s.offer_target(_p5, _pm) + 5, fb=200)), details())
 check24("standard PS5 offer -> #send-an-offer", (r and r["verdict"], r and s.for_offers(r), r and s.for_deals(r)), ("OFFER", True, False))
 r = run("ps5", item("Sony PS5 Slim Disc console with controller", 300, fb=200), details())
-check24("standard PS5 cheap deal -> #send-an-offer, never #deals", (r["verdict"], s.for_offers(r), s.for_deals(r)), ("DEAL", True, False))
+check24("standard PS5 cheap deal -> #hot-deals (since 23 Dec), not the offers lane", (r["verdict"], s.for_offers(r), s.for_deals(r)), ("DEAL", False, True))
 check24("offer rows under £30 at an average price are never posted", s.for_offers({"category": "xboxsx", "verdict": "OFFER", "safe_profit": 29}), False)
 check24("AI-blocked offers are never posted", s.for_offers({"category": "xboxsx", "verdict": "OFFER", "safe_profit": 80, "status": "ai_rejected"}), False)
 # posting: no ping, goes to the offers webhook
@@ -774,7 +774,7 @@ R27, check27 = _mk(27)
 _pp = CATS["ps5pro"]; _pm = _pp["models"][0]
 check27("ps5pro and xboxsx have a new shop price, quest3 does not",
         (CATS["ps5pro"].get("new_shop_price"), CATS["xboxsx"].get("new_shop_price"), CATS["quest3"].get("new_shop_price")), (790, 670, None))
-check27("under 75% of typical -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 660, "used")), True)
+check27("under 75% of typical -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 620, "used")), True)
 check27("just above 75% of typical, used -> not flagged", s.too_cheap_to_be_true(_pp, _pm, 700, "used"), None)
 check27("listed new and under the shop price -> flagged", bool(s.too_cheap_to_be_true(_pp, _pm, 700, "new")), True)
 check27("'sealed' also counts as new", bool(s.too_cheap_to_be_true(_pp, _pm, 700, "sealed")), True)
@@ -843,7 +843,7 @@ check29("buy target follows the 1 Dec prices (quest 512: £299.99, capped below 
 check29("target still leaves the required profit", all(s.net_sale(m["strong"]) - CATS["quest3"]["post_out"] - s.PACK - s.cat_target(CATS["quest3"], m) >= s.required_profit(s.cat_target(CATS["quest3"], m)) - 0.01 for m in CATS["quest3"]["models"]), True)
 check29("prices_checked set on every enabled category",
         {c["id"]: c.get("prices_checked") for c in s.CONFIG["categories"] if c.get("enabled")},
-        {k: "2026-12-01" for k in ("quest3", "steamdeck", "switch2", "ps5", "xboxsx", "xboxss", "ps5pro")})
+        {k: "2026-12-23" for k in ("quest3", "steamdeck", "switch2", "ps5", "xboxsx", "xboxss", "ps5pro")})
 check29("price_age: label + fresh", s.price_age("2026-11-11", _date(2026, 11, 16)), ("prices checked 11 Nov", False))
 check29("price_age: exactly 14 days is not stale, 15 is", (s.price_age("2026-11-01", _date(2026, 11, 15))[1], s.price_age("2026-11-01", _date(2026, 11, 16))[1]), (False, True))
 check29("price_age: no date -> nothing", s.price_age(None, _date(2026, 11, 16)), ("", False))
@@ -854,9 +854,9 @@ _pos.environ.update(DISCORD_WEBHOOK_URL="https://d/deals")
 _row29 = run("ps5pro", item("Sony PS5 Pro 2TB console with controller", 700, fb=500), details())
 s.discord_alert(_row29)
 _e = _sent29[0]["embeds"][0]
-_d = _dt.now(_tz.utc).date(); _label = f"prices checked 1 Dec"
-check29("card footer shows when prices were checked", _e["footer"]["text"].endswith(" · prices checked 1 Dec"), True)
-_stale = (_d - _date(2026, 12, 1)).days > 14
+_d = _dt.now(_tz.utc).date(); _label = f"prices checked 23 Dec"
+check29("card footer shows when prices were checked", _e["footer"]["text"].endswith(" · prices checked 23 Dec"), True)
+_stale = (_d - _date(2026, 12, 23)).days > 14
 check29("old-price warning appears only when over 14 days old",
         any("over 2 weeks old" in f["value"] for f in _e["fields"] if f["name"].endswith("Notes")), _stale)
 _orig = CATS["ps5pro"]["prices_checked"]; CATS["ps5pro"]["prices_checked"] = "2020-01-01"
@@ -913,7 +913,7 @@ check32("Series S needs a controller", _ss.get("needs_controller"), True)
 for _m in (_m1, _m5):
     check32(f"{_m['name']}: target leaves £80+ at a typical sale",
             round(s.net_sale(_m["typical"]) - _ss["post_out"] - s.PACK - s.cat_target(_ss, _m), 2) >= 80, True)
-check32("512GB target is about £229 (1 Dec prices)", s.cat_target(_ss, _m5), 228.64)
+check32("512GB target is about £214 (23 Dec prices)", s.cat_target(_ss, _m5), 213.94)
 check32("1TB target is about £309 (25 Nov prices)", s.cat_target(_ss, _m1), 309.0)
 check32("search window covers the highest target", _ss["price_max"] >= s.cat_target(_ss, _m1), True)
 _c = run("xboxss", item("Xbox Series S 512GB console with controller", 150, ship=5))
@@ -1149,3 +1149,13 @@ check40("no checkout link for odd ids", s.checkout_link({"item_id": "abc"}), "")
 check40("original Switch HAC-001 is not a Switch 2", s.triage(CATS["switch2"], item("Nintendo Switch HAC-001 Switch - 2 Controllers + Dock 32GB Blue Orange Console", 150, fb=50)), None)
 check40("Switch 2 still matches", bool(s.triage(CATS["switch2"], item("Nintendo Switch 2 console 256GB with Joy-Cons", 200, fb=50))), True)
 print(f"9 Dec zero-feedback + checkout: {sum(R40)}/{len(R40)} passed")
+
+# --- 23 Dec: PS5 Digital worded without "digital" ---
+R40, check40 = _mk(40)
+_p5 = CATS["ps5"]
+for _t, _want in [("Sony PS5 Non-Disk Edition Console 825GB", "PS5 Digital (original)"), ("Sony PlayStation 5 Slim Disc Free Edition 1TB Boxed White Console + Controller", "PS5 Slim Digital"),
+                  ("PlayStation 5 Disc-Free Edition (825gb) - Black", "PS5 Digital (original)"), ("Playstation 5 Slim Digitial Console 825GB with box", "PS5 Slim Digital"),
+                  ("PlayStation 5 Slim Edition (825gb) - White - Boxed", "PS5 Slim Digital"), ("PS5 Slim Disc Edition 1TB", "PS5 Slim Disc"),
+                  ("Sony PlayStation 5 Slim Console Disc Edition 825gb", "PS5 Slim Disc"), ("PlayStation 5 Disc Edition 825GB", "PS5 Disc (original)")]:
+    check40(f"{_t[:45]} -> {_want}", s.model_for(_p5, s.norm(_t))["name"], _want)
+print(f"23 Dec PS5 wording: {sum(R40)}/{len(R40)} passed")

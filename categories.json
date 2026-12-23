@@ -40,14 +40,22 @@
     "frp",
     "snapped",
     "pink line",
-    "dekoni"
+    "dekoni",
+    "stage tour",
+    "kramer",
+    "adaptor power supply",
+    "adapter power supply",
+    "crashes",
+    "crashing",
+    "overheats",
+    "safe mode"
   ],
   "categories": [
     {
       "id": "quest3",
       "label": "Meta Quest 3",
       "enabled": true,
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "weekly_sales": 54,
       "queries": [
         "meta quest 3",
@@ -78,8 +86,8 @@
         {
           "name": "Quest 3 · 512GB",
           "match": "quest ?3\\b(?!s).*512|512.*quest ?3\\b(?!s)",
-          "strong": 395,
-          "typical": 345,
+          "strong": 380,
+          "typical": 340,
           "note": "Ask the seller to confirm it powers on, tracks properly and both controllers work."
         },
         {
@@ -132,14 +140,14 @@
         {
           "name": "Steam Deck OLED 1TB",
           "match": "oled.*1 ?tb|1 ?tb.*oled",
-          "strong": 607,
-          "typical": 560
+          "strong": 630,
+          "typical": 590
         },
         {
           "name": "Steam Deck OLED 512GB",
           "match": "oled",
-          "strong": 517,
-          "typical": 489
+          "strong": 530,
+          "typical": 500
         }
       ],
       "wrong_specs": [
@@ -147,7 +155,7 @@
       ],
       "ai_hint": "Valve Steam Deck OLED handheld, 512GB or 1TB (NOT the LCD model, not 64/256GB).",
       "must_have": "\\bsteam ?deck\\b",
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "must_not": "\\blcd\\b|\\b(64|256) ?gb\\b",
       "must_not_unless": "\\boled\\b"
     },
@@ -609,7 +617,7 @@
       "require_any": "\\bconsoles?\\b|\\bbundle\\b|\\bboxed\\b|\\bdock\\b|\\b(1|2) ?tb\\b|\\b(256|512|825) ?gb\\b|with (\\d )?controllers?\\b|\\bjoy ?cons?\\b|\\bslim\\b|\\b(digital|disc) edition\\b",
       "ai_hint": "Nintendo Switch 2 console (NOT Switch OLED, Lite or the original Switch).",
       "must_have": "\\bswitch\\b",
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "must_not": "\\b(oled|lite)\\b|\\bswitch ?1\\b|\\bv2\\b|\\bhac-?00[12]\\b|\\b32 ?gb\\b",
       "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))"
     },
@@ -661,7 +669,7 @@
       "id": "ps5",
       "label": "PlayStation 5",
       "enabled": true,
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "weekly_sales": 350,
       "queries": [
         "ps5 console"
@@ -706,7 +714,10 @@
         "\\bcamera\\b",
         "face ?plates?",
         "\\bgame only\\b",
-        "\\bcodes?\\b"
+        "\\bcodes?\\b",
+        "\\bxbox\\b",
+        "\\bguitar\\b",
+        "\\b\\d+ ?(- ?)?\\d* ?pcs\\b"
       ],
       "wrong_specs": [
         "\\bpro\\b"
@@ -714,34 +725,33 @@
       "models": [
         {
           "name": "PS5 Slim Digital",
-          "match": "slim.*digital|digital.*slim",
-          "strong": 580,
-          "typical": 537
+          "match": "^(?=.*slim)(?=.*(digi?tial|digital|digtal|non ?dis[ck]|dis[ck] ?(free|less)|(no|without) (a )?dis[ck]))|^(?=.*slim)(?=.*825gb)(?!.*\\b(dis[ck]|blu ?ray)\\b)",
+          "strong": 530,
+          "typical": 495
         },
         {
           "name": "PS5 Slim Disc",
           "match": "slim",
-          "strong": 650,
-          "typical": 598
+          "strong": 595,
+          "typical": 540
         },
         {
           "name": "PS5 Digital (original)",
-          "match": "digital",
-          "strong": 500,
-          "typical": 440
+          "match": "(digi?tial|digital|digtal|non ?dis[ck]|dis[ck] ?(free|less)|(no|without) (a )?dis[ck])",
+          "strong": 460,
+          "typical": 405
         },
         {
           "name": "PS5 Disc (original)",
           "match": "\\b(ps5|playstation ?5)\\b",
-          "strong": 570,
-          "typical": 510,
+          "strong": 530,
+          "typical": 490,
           "note": "Title doesn't say slim or digital: confirm the model from the photos."
         }
       ],
       "price_max": 565,
       "require_any": "\\bconsoles?\\b|\\bbundle\\b|\\bboxed\\b|\\bdock\\b|\\b(1|2) ?tb\\b|\\b(256|512|825) ?gb\\b|with (\\d )?controllers?\\b|\\bjoy ?cons?\\b|\\bslim\\b|\\b(digital|disc) edition\\b",
       "ai_hint": "Sony PlayStation 5 console, Slim or original, disc or digital (NOT PS5 Pro, not PS4).",
-      "offers_only": true,
       "offer_channel": {
         "min_safe_profit": 30
       },
@@ -755,7 +765,7 @@
       "id": "xboxsx",
       "label": "Xbox Series X",
       "enabled": true,
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "new_shop_price": 670,
       "weekly_sales": 320,
       "queries": [
@@ -803,7 +813,9 @@
         "\\bcodes?\\b",
         "controller not included",
         "no pad",
-        "\\b(xbox ?1 ?x|one ?x)\\b"
+        "\\b(xbox ?1 ?x|one ?x)\\b",
+        "\\bguitar\\b",
+        "collector'?s edition(?!.*\\bconsole\\b)"
       ],
       "wrong_specs": [
         "series ?s\\b"
@@ -818,8 +830,8 @@
         {
           "name": "Series X (disc)",
           "match": "series ?x",
-          "strong": 640,
-          "typical": 575
+          "strong": 620,
+          "typical": 555
         }
       ],
       "price_max": 580,
@@ -834,7 +846,7 @@
         "min_safe_profit": 30
       },
       "must_have": "\\bxbox\\b",
-      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal xbox\\b",
+      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
       "must_not_unless": "\\bseries ?[xs]\\b"
     },
     {
@@ -889,7 +901,9 @@
         "\\bcodes?\\b",
         "controller not included",
         "no pad",
-        "\\b(xbox ?1 ?[xs]|one ?[xs])\\b"
+        "\\b(xbox ?1 ?[xs]|one ?[xs])\\b",
+        "\\bguitar\\b",
+        "collector'?s edition(?!.*\\bconsole\\b)"
       ],
       "wrong_specs": [
         "series ?x\\b"
@@ -904,14 +918,14 @@
         {
           "name": "Series S · 512GB or not stated",
           "match": "series ?s\\b",
-          "strong": 374,
-          "typical": 333
+          "strong": 355,
+          "typical": 318
         }
       ],
       "price_max": 315,
       "require_any": "\\bconsoles?\\b|\\bbundle\\b|\\bboxed\\b|\\bdock\\b|\\b(1|2) ?tb\\b|\\b(256|512|825) ?gb\\b|with (\\d )?controllers?\\b|\\bjoy ?cons?\\b|\\bslim\\b|\\b(digital|disc) edition\\b",
       "ai_hint": "Microsoft Xbox Series S console (NOT Series X, Xbox One or 360). Must include at least one controller.",
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "new_shop_price": 430,
       "fast": true,
       "fast_every_min": 3,
@@ -919,14 +933,14 @@
       "no_offers": true,
       "needs_controller": true,
       "must_have": "\\bxbox\\b",
-      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal xbox\\b",
+      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
       "must_not_unless": "\\bseries ?[xs]\\b"
     },
     {
       "id": "ps5pro",
       "label": "PS5 Pro (high value)",
       "enabled": true,
-      "prices_checked": "2026-12-01",
+      "prices_checked": "2026-12-23",
       "new_shop_price": 790,
       "weekly_sales": 56,
       "queries": [
@@ -976,17 +990,18 @@
         "\\bcodes?\\b",
         "dualsense edge",
         "pro controller",
-        "\\bportal\\b",
         "controller not included",
-        "no pad"
+        "no pad",
+        "\\bxbox\\b",
+        "\\bpro ssd\\b"
       ],
       "wrong_specs": [],
       "models": [
         {
           "name": "PS5 Pro 2TB",
           "match": "\\bpro\\b",
-          "strong": 975,
-          "typical": 895,
+          "strong": 895,
+          "typical": 835,
           "note": "High-value item: insure postage, check serial, power-on video from the seller."
         }
       ],
@@ -994,7 +1009,7 @@
       "fast": true,
       "ai_hint": "Sony PlayStation 5 Pro console, 2TB (NOT a regular PS5, not a DualSense Edge or other controller on its own). Must include at least one controller.",
       "needs_controller": true,
-      "prices_note": "Re-checked 11 Nov 2026: plain used sold median ~£870 (shown price incl. buyer fee), top 15% ~£937; new in shops £789.99 when in stock. Max buy £770 so a used one never costs more than new.",
+      "prices_note": "Re-checked 23 Dec 2026: used sold median £823 + post (56 sales in 8 days), top 15% ~£895; new in shops £789.99 when in stock.",
       "must_have": "\\b(ps ?5|playstation)\\b",
       "must_not": "\\b(ps ?[1-4]|playstation ?[1-4]|ps ?one|psp|vita|ps ?vr2?)\\b",
       "must_not_unless": "\\b(ps ?5|playstation ?5)\\b"
@@ -1120,7 +1135,17 @@
       "gemini-3.6-flash",
       "gemini-3-flash-preview"
     ],
-    "ai_screen_every_min": 5
+    "ai_screen_every_min": 5,
+    "big_limit": {
+      "_note": "used by itself when eBay raises the daily limit (checked every 6 h)",
+      "from": 9000,
+      "fast_hours_uk": [
+        0,
+        24
+      ],
+      "full_scan_every_min": 10
+    }
   },
-  "zero_fb_lane": true
+  "zero_fb_lane": true,
+  "restock_note": "Prices re-checked 23 Dec 2026 (sold listings, last 8 days). They fell ~8% since 1 Dec; check again after New Year."
 }
