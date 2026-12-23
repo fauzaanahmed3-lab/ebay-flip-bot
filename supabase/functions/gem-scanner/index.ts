@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
     }
     const m = now.getUTCMinutes(), tracking = !dry && (m === 12 || m === 42), trending = mode === "trends" || (!dry && hour === 8 && m === 20);
     const jobs: Sweep[] = u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, m, fast);
-    if (!jobs.length && !tracking && !trending && mode !== "auctions" && !(hour >= 17 && hour < 23 && (m === 11 || m === 41))) return Response.json({ skipped: "nothing due" });
+    if (!jobs.length && !tracking && !trending && mode !== "auctions" && !(hour >= 17 && hour < 23 && m === 11)) return Response.json({ skipped: "nothing due" });
     const used = (await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`))?.[0]?.calls ?? 0;
     if (used >= (fast ? limit * 0.94 : cfg.dayStop)) return Response.json({ skipped: `eBay calls low (${used})` });
     if (trending) {
@@ -53,8 +53,8 @@ Deno.serve(async (req) => {
     if (mode === "health") return Response.json({ ok: true, gems: gems.length, jobs: jobs.map((j) => j.id), used, limit });
     const eb = async (url: string) => { bump("ebay"); return await fetch(`https://api.ebay.com${url}`, { headers: { Authorization: `Bearer ${tk.t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) }); };
 
-    // auctions ending in the next 45 minutes (evenings, twice an hour): one tidy list, no pings
-    if (mode === "auctions" || (!dry && hour >= 17 && hour < 23 && (m === 11 || m === 41))) {
+    // auctions ending in the next 80 minutes (evenings, once an hour): one tidy list, no pings
+    if (mode === "auctions" || (!dry && hour >= 17 && hour < 23 && m === 11)) {
       const a = await auctions(tk.t, gems, JSON.parse(st.engine_channels ?? "{}").auctions, dry && u.searchParams.get("post") !== "1", bump, log).catch((e) => { log.push(`auctions: ${e.message}`); return null; });
       if (mode === "auctions") { await count(use); return Response.json({ mode, a, use, log }); }
     }
@@ -114,7 +114,7 @@ const count = (use: Record<string, number>) => sb("rpc/bump_usage", { method: "P
 const EB = "https://api.ebay.com/buy/browse/v1", eh = (t: string) => ({ headers: { Authorization: `Bearer ${t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) });
 
 async function auctions(token: string, gems: Gem[], ch: string | undefined, quiet: boolean, bump: (k: string) => void, log: string[]) {
-  const end = new Date(Date.now() + 45 * 60000).toISOString().replace(/\.\d+Z/, "Z"), found: Any[] = []; let seenN = 0;
+  const end = new Date(Date.now() + 80 * 60000).toISOString().replace(/\.\d+Z/, "Z"), found: Any[] = []; let seenN = 0;
   await Promise.all(SWEEPS.filter((s) => !["ssd", "ram"].includes(s.id)).map(async (s) => {
     const p = new URLSearchParams({ filter: `buyingOptions:{AUCTION},conditions:{NEW|USED},itemLocationCountry:GB,itemEndDate:[..${end}]`, sort: "endingSoonest", limit: "200" });
     if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
