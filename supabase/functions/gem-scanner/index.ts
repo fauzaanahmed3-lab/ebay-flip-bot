@@ -7,10 +7,10 @@
 // Modes: run (default) · dry (&all=1 = every search now; no posts, no writes) · demand · health
 // deno-lint-ignore-file no-explicit-any
 import * as L from "../ebay-scanner/logic.ts";
-import { AI_PROMPT, clampAdj, due, Gem, listedMin, matchGem, priceGem, Priced, quantile, RULES, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
+import { askAi, post } from "./shared.ts";
+import { clampAdj, due, Gem, listedMin, matchGem, maxBid, priceGem, Priced, quantile, RULES, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
 type Any = any;
 const SB_URL = Deno.env.get("SUPABASE_URL")!, SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const GEMINI = () => Deno.env.get("GEMINI_API_KEY") ?? "", BOT = () => Deno.env.get("DISCORD_BOT_TOKEN") ?? "";
 const H = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
 async function sb(path: string, init: RequestInit = {}) {
   const r = await fetch(`${SB_URL}/rest/v1/${path}`, { ...init, headers: { ...H, ...(init.headers ?? {}) } });
@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
     }
     const m = now.getUTCMinutes(), tracking = !dry && (m === 12 || m === 42);
     const jobs: Sweep[] = u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, m, fast);
-    if (!jobs.length && !tracking) return Response.json({ skipped: "nothing due" });
+    if (!jobs.length && !tracking && mode !== "auctions" && !(hour >= 17 && hour < 23 && (m === 11 || m === 41))) return Response.json({ skipped: "nothing due" });
     const used = (await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`))?.[0]?.calls ?? 0;
     if (used >= (fast ? limit * 0.94 : cfg.dayStop)) return Response.json({ skipped: `eBay calls low (${used})` });
     if (tracking) { await track(tk.t, bump, log).catch((e) => log.push(`track: ${e.message}`)); if (!jobs.length) { await count(use); return Response.json({ mode, tracked: true, log }); } }
@@ -48,6 +48,11 @@ Deno.serve(async (req) => {
     if (mode === "health") return Response.json({ ok: true, gems: gems.length, jobs: jobs.map((j) => j.id), used, limit });
     const eb = async (url: string) => { bump("ebay"); return await fetch(`https://api.ebay.com${url}`, { headers: { Authorization: `Bearer ${tk.t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) }); };
 
+    // auctions ending in the next 45 minutes (evenings, twice an hour): one tidy list, no pings
+    if (mode === "auctions" || (!dry && hour >= 17 && hour < 23 && (m === 11 || m === 41))) {
+      const a = await auctions(tk.t, gems, JSON.parse(st.engine_channels ?? "{}").auctions, dry && u.searchParams.get("post") !== "1", bump, log).catch((e) => { log.push(`auctions: ${e.message}`); return null; });
+      if (mode === "auctions") { await count(use); return Response.json({ mode, a, use, log }); }
+    }
     // 1. search + match + price
     type C = { item: Any; g: Gem; p: Priced };
     const cands: C[] = [], stats: Record<string, Any> = {};
@@ -97,6 +102,36 @@ Deno.serve(async (req) => {
 const count = (use: Record<string, number>) => sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
 const EB = "https://api.ebay.com/buy/browse/v1", eh = (t: string) => ({ headers: { Authorization: `Bearer ${t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) });
 
+async function auctions(token: string, gems: Gem[], ch: string | undefined, quiet: boolean, bump: (k: string) => void, log: string[]) {
+  const end = new Date(Date.now() + 45 * 60000).toISOString().replace(/\.\d+Z/, "Z"), found: Any[] = []; let seenN = 0;
+  await Promise.all(SWEEPS.filter((s) => !["ssd", "ram"].includes(s.id)).map(async (s) => {
+    const p = new URLSearchParams({ filter: `buyingOptions:{AUCTION},conditions:{NEW|USED},itemLocationCountry:GB,itemEndDate:[..${end}]`, sort: "endingSoonest", limit: "200" });
+    if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
+    bump("ebay"); const r = await fetch(`${EB}/item_summary/search?${p}`, eh(token)); if (!r.ok) { log.push(`auctions ${s.id} HTTP ${r.status}`); await r.body?.cancel(); return; }
+    for (const i of (await r.json()).itemSummaries ?? []) {
+      seenN++; const g = matchGem(gems, s.id, i.title ?? ""); if (!g || !sellerOk(i)) continue;
+      const bid = Number(i.currentBidPrice?.value ?? i.price?.value ?? 0), ship = Number(i.shippingOptions?.[0]?.shippingCost?.value ?? 0) || 0, max = maxBid(g, ship);
+      if (max < 25 || bid > max * 0.85) continue;
+      found.push({ i, g, bid, ship, max, left: Math.round((Date.parse(i.itemEndDate ?? "") - Date.now()) / 60000) });
+    }
+  }));
+  const ids = [...new Set(found.map((f) => f.i.itemId))];
+  const old = new Set(ids.length ? ((await sb(`gem_seen?select=item_id&item_id=in.(${encodeURIComponent(ids.map((x) => `"${x}"`).join(","))})`)) ?? []).map((r: Any) => r.item_id) : []);
+  const fresh = found.filter((f, k) => !old.has(f.i.itemId) && found.findIndex((x) => x.i.itemId === f.i.itemId) === k).sort((a, b) => (b.max - b.bid) - (a.max - a.bid)).slice(0, 14);
+  const good: Any[] = [], no: Any[] = [];
+  await Promise.all(fresh.map(async (f) => {
+    bump("ebay"); const r = await fetch(`${EB}/item/${encodeURIComponent(f.i.itemId)}`, eh(token)); if (!r.ok) { await r.body?.cancel(); return; }
+    const d = await r.json(); let why = textCheck(d);
+    if (!why) { const ai = await askAi(f.g, f.i.title, L.listingText(d), bump, log); if (ai && !ai.ok) why = `AI: ${ai.why}`; }
+    if (why) no.push({ t: f.i.title, why }); else good.push({ ...f, bids: Number(d.bidCount ?? f.i.bidCount ?? 0) });
+    if (!quiet) await sb("gem_seen?on_conflict=item_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ item_id: f.i.itemId, gem_id: f.g.id, title: String(f.i.title).slice(0, 200), url: f.i.itemWebUrl?.split("?")[0], all_in: f.bid + f.ship, offer: f.max, verdict: "auction", status: why ? "rejected" : "auction", reason: why, updated_at: new Date().toISOString() }) }).catch(() => {});
+  }));
+  good.sort((a, b) => Date.parse(a.i.itemEndDate) - Date.parse(b.i.itemEndDate));
+  const lines = good.slice(0, 10).map((f) => `<t:${Math.floor(Date.parse(f.i.itemEndDate) / 1000)}:t> · [${String(f.i.title).slice(0, 62).replace(/[\[\]]/g, "")}](${f.i.itemWebUrl?.split("?")[0]})\nnow £${Math.round(f.bid)}${f.bids ? ` (${f.bids} bid${f.bids > 1 ? "s" : ""})` : ""}${f.ship ? ` + £${Math.round(f.ship)} post` : ""} · **bid up to £${f.max}** · sells ~£${f.g.typical}`);
+  if (lines.length && ch && !quiet) await post(ch, { flags: 4096, allowed_mentions: { parse: [] }, embeds: [{ title: "🔨 Ending in the next 45 minutes", color: 0xE67E22, description: lines.join("\n\n").slice(0, 4000), footer: { text: "Put your top bid in once, in the last 10 seconds. If it goes over, walk away." }, timestamp: new Date().toISOString() }] }, log);
+  return { checked: seenN, matched: found.length, looked_at: fresh.length, good: lines, rejected: no.slice(0, 12) };
+}
+
 // re-check the product we looked at longest ago (gems first, then shop pings)
 async function track(token: string, bump: (k: string) => void, log: string[]) {
   const oldest = async (t: string, extra = "") => (await sb(`${t}?select=*&active=eq.true${extra}&order=ask_at.asc.nullsfirst&limit=1`))?.[0];
@@ -130,32 +165,9 @@ async function demand(token: string, items: Any[], bump: (k: string) => void) {
   }));
 }
 
-async function askAi(g: Gem, title: string, text: string, bump: (k: string) => void, log: string[]): Promise<{ ok: boolean; why: string } | null> {
-  for (const model of ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": GEMINI(), "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [{ text: AI_PROMPT(g, title, text) }] }], generationConfig: { temperature: 0, maxOutputTokens: 200, responseMimeType: "application/json" } }), signal: AbortSignal.timeout(12000) });
-      if (!r.ok) { await r.body?.cancel(); continue; }
-      bump(model);
-      const t = ((await r.json()).candidates?.[0]?.content?.parts ?? []).filter((x: Any) => !x.thought).map((x: Any) => x.text ?? "").join("");
-      const j = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)); return { ok: j.ok !== false, why: String(j.why ?? "").slice(0, 120) };
-    } catch (e) { log.push(`${model}: ${(e as Error).message.slice(0, 60)}`); }
-  }
-  return null;
-}
 async function save(item: Any, g: Gem, p: Priced, status: string, reason: string, msg: string | null) {
   await sb("gem_seen?on_conflict=item_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ item_id: item.itemId, gem_id: g.id, title: String(item.title ?? "").slice(0, 200), url: item.itemWebUrl?.split("?")[0] ?? null,
     all_in: p.allIn, offer: p.offer, profit: p.profit, verdict: p.verdict, status, reason, msg_id: msg, collection: p.collection, location: item.itemLocation?.postalCode ?? item.itemLocation?.city ?? null, listed_at: item.itemCreationDate ?? null, updated_at: new Date().toISOString() }) });
-}
-async function post(ch: string, payload: unknown, log: string[]): Promise<string | null> {
-  for (let i = 0; i < 2; i++) {
-    const r = await fetch(`https://discord.com/api/v10/channels/${ch}/messages`, { method: "POST", headers: { Authorization: `Bot ${BOT()}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok) return `${ch}:${j.id}`;
-    if (r.status === 429) { await new Promise((x) => setTimeout(x, (Number(j.retry_after ?? 2) + 0.3) * 1000)); continue; }
-    log.push(`discord HTTP ${r.status}`); break;
-  }
-  return null;
 }
 function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number | null, role: string | null) {
   const url = item.itemWebUrl?.split("?")[0], id = String(item.itemId).split("|")[1], deal = p.verdict === "deal", s = d.seller ?? item.seller ?? {};

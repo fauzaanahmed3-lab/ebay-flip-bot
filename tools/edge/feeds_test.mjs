@@ -1,0 +1,17 @@
+// node tools/edge/feeds_test.mjs   (offline tests for the shop-feed reader)
+import { execSync } from "node:child_process"; import { mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import path from "node:path";
+const root = path.resolve(import.meta.dirname, "../.."), out = mkdtempSync(path.join(tmpdir(), "feeds-"));
+try { execSync(`tsc ${root}/supabase/functions/shop-feeds/feeds.ts --target es2022 --module es2022 --skipLibCheck --outDir ${out}`, { stdio: "pipe" }); } catch (e) { console.log(String(e.stdout)); }
+writeFileSync(path.join(out, "package.json"), '{"type":"module"}'); const F = await import(path.join(out, "feeds.js"));
+let ok = 0, bad = 0; const is = (n, g, w) => { if (JSON.stringify(g) === JSON.stringify(w)) ok++; else { bad++; console.log(`✗ ${n}: got ${JSON.stringify(g)}, want ${JSON.stringify(w)}`); } };
+const shopify = "User-agent: *\nDisallow: /a/downloads/-/*\nDisallow: /admin\nDisallow: /cart\nDisallow: /collections/*sort_by*\nSitemap: https://x/sitemap.xml\n\nUser-agent: Nutch\nDisallow: /";
+is("shopify default allows the feed", F.robotsAllows(shopify, "/products.json"), true); is("admin blocked", F.robotsAllows(shopify, "/admin/x"), false);
+is("all blocked", F.robotsAllows("User-agent: *\nDisallow: /", "/products.json"), false); is("json blocked", F.robotsAllows("User-agent: *\nDisallow: /*.json$", "/products.json"), false);
+is("allow beats disallow", F.robotsAllows("User-agent: *\nDisallow: /wp-json/\nAllow: /wp-json/wc/store", "/wp-json/wc/store/v1/products"), true); is("empty robots", F.robotsAllows("", "/products.json"), true);
+is("other bot's rules ignored", F.robotsAllows("User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nDisallow: /cart", "/products.json"), true);
+is("collections", ["used-cameras", "clearance", "b-stock", "gift-cards", "all", "sale-accessories"].map((c) => F.GOOD_COLLECTION.test(c) && !F.BAD_COLLECTION.test(c)), [true, true, true, false, false, false]);
+const s = F.fromShopify("x.co.uk", [{ title: "RTX 3070 8GB", handle: "rtx-3070", tags: ["Used"], body_html: "<p>Tested &amp; working</p>", variants: [{ id: 1, title: "Default Title", price: "199.00", available: true }, { id: 2, title: "Grade B", price: "180.00", available: false }] }]);
+is("shopify item", [s.length, s[0].price, s[0].used, F.itemText(s[0]), s[0].url], [1, 199, true, "Tested & working", "https://x.co.uk/products/rtx-3070"]);
+const w = F.fromWoo("y.co.uk", [{ id: 9, name: "Sony A6400 body", permalink: "https://y.co.uk/product/a6400", is_in_stock: true, prices: { price: "39900", currency_code: "GBP", currency_minor_unit: 2 }, categories: [{ name: "Used Cameras" }] }]);
+is("woo item", [w[0].price, w[0].used], [399, true]);
+console.log(`${ok}/${ok + bad} feed tests passed`); process.exit(bad ? 1 : 0);

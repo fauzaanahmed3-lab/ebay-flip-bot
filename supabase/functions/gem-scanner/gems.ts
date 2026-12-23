@@ -12,10 +12,10 @@ const JUNK = /\b(faulty|spares?|repairs?|broken|not working|untested|for parts|p
 const ACCESSORY = /\b(batter(y|ies)|chargers?|cases?|covers?|straps?|mounts?|cables?|leads?|grips?|protectors?|skins?|adapters?|adaptors?|holders?|stands?|hoods?|bags?|docks?|parts?|kits?|screens?|glass|bands?|filters?|housings?|shells?|buttons?|fans?|stickers?|decals?|manuals?|remotes?|power suppl(y|ies)|psu|caddy|brackets?) (for|fits?|compatible|to fit)\b/;
 const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output|post(ing)?)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|charger|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter|charger)\b`;
 
-export function matchGem(gems: Gem[], sweep: string, title: string): Gem | null {
+export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
   if (JUNK.test(t) || ACCESSORY.test(t)) return null;
-  for (const g of gems) if (g.sweep === sweep && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return g;
+  for (const g of gems) if ((sweep === null || g.sweep === sweep) && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return g;
   return null;
 }
 export type Priced = { verdict: "deal" | "offer" | null; why: string; allIn: number; ship: number; collection: boolean; profit: number; offer: number | null };
@@ -37,6 +37,11 @@ export function priceGem(g: Gem, item: Any): Priced {
     if (offer >= price * RULES.offerFrom && offer < price && offer + ship <= RULES.maxBuy) return out("offer", "worth an offer", offer, net - offer - ship);
   }
   return out(null, "too dear");
+}
+// auctions: the most to bid (item price only) so the usual profit is still there after postage in, fees and postage out
+export function maxBid(g: Gem, ship: number): number {
+  const net = L.netSale(Number(g.typical)) - Number(g.post) - 1;
+  return Math.floor(Math.min(net - Number(g.min_profit), net / (1 + RULES.minRoi), RULES.maxBuy) - ship);
 }
 export function sellerOk(item: Any): boolean {
   const s = item.seller ?? {};
