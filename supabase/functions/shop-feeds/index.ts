@@ -6,7 +6,7 @@
 import * as L from "../ebay-scanner/logic.ts";
 import { Gem, matchGem, RULES, textCheck } from "../gem-scanner/gems.ts";
 import { askAi, post } from "../gem-scanner/shared.ts";
-import { BAD_COLLECTION, fromShopify, fromWoo, GOOD_COLLECTION, Item, itemText, robotsAllows } from "./feeds.ts";
+import { BAD_COLLECTION, changes, fromShopify, fromWoo, GAME_ONLY, GOOD_COLLECTION, Item, itemText, NEVER, robotsAllows } from "./feeds.ts";
 type Any = any;
 const SB_URL = Deno.env.get("SUPABASE_URL")!, SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
@@ -25,7 +25,7 @@ const money = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
 
 async function probe(s: Any): Promise<Any> {
   const domain = String(s.domain).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
-  const row: Any = { domain, name: s.name ?? domain, category: s.category ?? null, active: false, note: null, probed_at: new Date().toISOString() };
+  const row: Any = { domain, name: s.name ?? domain, category: s.category ?? null, cond: s.cond ?? null, active: false, note: null, probed_at: new Date().toISOString() };
   for (const host of [`www.${domain}`, domain]) {
     try {
       const rb = await get(`https://${host}/robots.txt`, 7000).catch(() => null); const robots = rb?.ok && !/html/i.test(rb.headers.get("content-type") ?? "") ? (await rb.text()).slice(0, 60000) : (await rb?.body?.cancel(), "");
@@ -58,10 +58,15 @@ async function readShop(s: Any): Promise<Item[]> {
     for (let p = 1; p <= pages; p++) { const j = await json(`${base}/products.json?limit=250&page=${p}`, 14000); if (!j?.products?.length) break; add(fromShopify(s.host, j.products)); if (j.products.length < 250) break; }
     for (const c of (s.products ?? 0) > pages * 250 ? (s.collections ?? []) : []) { const j = await json(`${base}/collections/${c}/products.json?limit=250`, 14000).catch(() => null); if (j?.products) add(fromShopify(s.host, j.products, c)); }
   } else for (let p = 1; p <= 3; p++) { const j = await json(`${base}/wp-json/wc/store/v1/products?per_page=100&page=${p}&orderby=date`, 14000); if (!Array.isArray(j) || !j.length) break; add(fromWoo(s.host, j)); if (j.length < 100) break; }
-  return [...all.values()];
+  const out = [...all.values()]; if (/used|refurb/.test(s.cond ?? "")) for (const i of out) i.used = true;
+  return out;
 }
+// a price cut goes through the normal deal engine: AI read, live eBay price, profit, then the right channel
+const deal = (i: Item, s: Any) => ({ id: `shop:${i.id}:${Math.round(i.price)}`, source: "shop", title: i.title, link: i.url, merchant: s.name, price: i.price, category: s.category ?? "", posted_at: new Date().toISOString(),
+  desc: `Sold by the UK shop ${s.name}. Price now £${i.price}${i.was ? `, was £${i.was}` : ""}. ${itemText(i).slice(0, 500)}`, glitchWords: false, img: i.img, was: i.was });
 type Hit = { i: Item; kind: "gem" | "stock"; name: string; sells: number; profit: number; w: Any };
 function judge(i: Item, gems: Gem[], watch: Any[]): Hit | null {
+  if (NEVER.test(i.title) || GAME_ONLY.test(i.title)) return null;
   const cost = i.price + 5;                                     // most small shops charge about a fiver for postage
   const g = matchGem(gems, null, i.title);
   if (g) {
@@ -112,14 +117,20 @@ Deno.serve(async (req) => {
       const fresh = hits.filter((h) => !old.has(h.i.id) || h.i.price <= old.get(h.i.id)! - 5).slice(0, 6); let posted = 0;
       for (const h of fresh) {
         const text = itemText(h.i); let why = textCheck({ conditionId: "3000", condition: "Used", description: text, title: h.i.title }), ai: Any = null;
-        if (!why) { ai = await askAi({ ...h.w, name: h.name }, h.i.title, `Sold by a shop (${s.name}) for £${h.i.price}. ${text}`, bump, log); if (ai && !ai.ok) why = `AI: ${ai.why}`; }
+        if (!why) { ai = await askAi({ ...h.w, name: h.name }, h.i.title, `Sold by a shop (${s.name}) for £${h.i.price}. ${text}`, bump, log); if (ai && !ai.ok) why = `AI: ${ai.why}`; if (!ai) { log.push(`${h.i.title.slice(0, 40)}: AI busy, next time`); continue; } }
         const role = !why && ai && h.profit >= 40 ? (h.kind === "gem" ? ROLE.gems : ROLE.drops) : null; let msg: string | null = null;
         if (!why && !dry) { msg = await post(CH[h.kind === "gem" ? "gems" : h.w.kind === "season" ? "season" : "stock"], card(h, s, role ?? null, !!ai), log); if (msg) posted++; }
         if (!dry) await sb("shop_hits?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ id: h.i.id, domain: s.domain, watch_id: h.w.id, title: h.i.title, url: h.i.url, price: h.i.price, profit: h.profit, status: why ? "rejected" : "posted", reason: why, msg_id: msg, updated_at: new Date().toISOString() }) });
         out.push({ shop: s.domain, title: h.i.title, price: h.i.price, name: h.name, profit: h.profit, result: why ?? "post" });
       }
-      if (!dry) await sb(`shop_feeds?domain=eq.${s.domain}`, { method: "PATCH", body: JSON.stringify({ last_at: new Date().toISOString(), last_n: items.length, fails: err || !items.length ? (s.fails ?? 0) + 1 : 0, note: err, ...((err || !items.length) && (s.fails ?? 0) >= 9 ? { active: false } : {}) }) });
-      log.push(`${s.domain}: ${items.length} items, ${hits.length} cheap, ${fresh.length} new, ${posted} posted (${Date.now() - t0} ms)${err ? ` ⚠️ ${err}` : ""}`);
+      // price cuts and first-seen bargains (new items only) go to the deal engine to be priced on eBay
+      const ch = changes(items, s.prices ?? null), taken = new Set(hits.map((h) => h.i.id)), cut = ch.drops.filter((i) => !i.used && !taken.has(i.id)).slice(0, 5), bar = ch.bargains.filter((i) => !taken.has(i.id)).slice(0, 12);
+      const row = (i: Item, stage: string, reason: string) => { const d = deal(i, s); return { id: d.id, source: d.source, title: d.title, link: d.link, merchant: d.merchant, price: d.price, category: d.category, posted_at: d.posted_at, stage, reason, ai: { deal: d } }; };
+      const rows = [...cut.map((i) => row(i, "pending_ai", `shop price cut from £${i.was}`)), ...bar.map((i) => row(i, "scout", `shop sale price, was £${i.was}`))];
+      if (!dry && rows.length) await sb("shop_deals?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(rows) });
+      if (dry) for (const r of rows) out.push({ shop: s.domain, title: r.title, price: r.price, name: r.reason, profit: null, result: r.stage });
+      if (!dry) await sb(`shop_feeds?domain=eq.${s.domain}`, { method: "PATCH", body: JSON.stringify({ last_at: new Date().toISOString(), last_n: items.length, fails: err || !items.length ? (s.fails ?? 0) + 1 : 0, note: err, ...(items.length ? { prices: ch.now } : {}), ...((err || !items.length) && (s.fails ?? 0) >= 9 ? { active: false } : {}) }) });
+      log.push(`${s.domain}: ${items.length} items, ${hits.length} cheap, ${fresh.length} new, ${posted} posted, ${cut.length} price cuts, ${bar.length} bargains to check (${Date.now() - t0} ms)${err ? ` ⚠️ ${err}` : ""}`);
     }
     if (Object.keys(use).length) await sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
     return Response.json({ mode, out, log });

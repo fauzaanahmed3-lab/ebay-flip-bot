@@ -15,8 +15,13 @@ const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (di
 export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
   if (JUNK.test(t) || ACCESSORY.test(t)) return null;
-  for (const g of gems) if ((sweep === null || g.sweep === sweep) && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return g;
+  for (const g of gems) if ((sweep === null || g.sweep === sweep) && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return bodyOnly(g, t);
   return null;
+}
+// starter DSLRs nearly always sell WITH the kit lens, so a bare body is worth about a quarter less
+const KIT_CAM = /^d3[2-5]00$/;
+export function bodyOnly(g: Gem, t: string): Gem {
+  return KIT_CAM.test(g.id) && /\bbody\b/.test(t) && !/\b(lens|18 ?55|18 ?105|18 ?140|55 ?200|mm)\b/.test(t) ? { ...g, typical: Math.round(Number(g.typical) * 0.75), name: `${g.name} (body only)` } : g;
 }
 export type Priced = { verdict: "deal" | "offer" | null; why: string; allIn: number; ship: number; collection: boolean; profit: number; offer: number | null };
 export function priceGem(g: Gem, item: Any): Priced {

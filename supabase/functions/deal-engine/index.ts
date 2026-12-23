@@ -563,7 +563,7 @@ function ago(iso: string | null, src = "hukd"): string {
   const w = src === "camel" ? "price dropped" : "posted on HUKD";
   return m < 1 ? `${w} <1 min ago` : m < 120 ? `${w} ${m} min ago` : `${w} ${Math.round(m / 60)}h ago`;
 }
-const SRC_NAME: Record<string, string> = { hukd: "Hot UK Deals", hot: "Hot UK Deals (going viral)", camel: "Amazon price drop (camelcamelcamel)", test: "Test" };
+const SRC_NAME: Record<string, string> = { hukd: "Hot UK Deals", hot: "Hot UK Deals (going viral)", camel: "Amazon price drop (camelcamelcamel)", shop: "UK shop price cut", test: "Test" };
 let CHANNELS: Record<string, string> = {}, ROLES: Record<string, string> = {};
 async function loadChannels() {
   try { CHANNELS = JSON.parse((await getState("engine_channels")) ?? "{}"); } catch { CHANNELS = {}; }

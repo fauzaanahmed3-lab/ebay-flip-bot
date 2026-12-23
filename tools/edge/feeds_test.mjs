@@ -14,4 +14,10 @@ const s = F.fromShopify("x.co.uk", [{ title: "RTX 3070 8GB", handle: "rtx-3070",
 is("shopify item", [s.length, s[0].price, s[0].used, F.itemText(s[0]), s[0].url], [1, 199, true, "Tested & working", "https://x.co.uk/products/rtx-3070"]);
 const w = F.fromWoo("y.co.uk", [{ id: 9, name: "Sony A6400 body", permalink: "https://y.co.uk/product/a6400", is_in_stock: true, prices: { price: "39900", currency_code: "GBP", currency_minor_unit: 2 }, categories: [{ name: "Used Cameras" }] }]);
 is("woo item", [w[0].price, w[0].used], [399, true]);
+const it = (id, title, price, was, used = false) => ({ id: `z.co.uk:${id}`, title, price, was, used, url: "u", text: "" });
+const c0 = F.changes([it(1, "DJI Mini 4", 200, undefined), it(2, "Bose speaker", 100, 200), it(3, "Used Bose speaker", 100, 200, true), it(4, "USB cable", 40, 90), it(5, "Pokémon box", 40, 90)], null);
+is("first look: only real bargains", [c0.drops.length, c0.bargains.map((x) => x.title), c0.now["1"]], [0, ["Bose speaker"], 200]);
+const c1 = F.changes([it(1, "DJI Mini 4", 120), it(2, "Bose speaker", 99, 200)], c0.now);
+is("price cut spotted", [c1.drops.map((x) => [x.title, x.was]), c1.bargains.length, c1.now["3"]], [[["DJI Mini 4", 200]], 0, 100]);
+is("retro games are not consoles", ["Slime MoriMori Dragon Quest 3 – Boxed – 3DS (JAP)", "Zelda - 3DS", "Nintendo 3DS XL console blue", "New Nintendo 3DS Black", "Mario Kart 7 (3DS)"].map((t) => F.GAME_ONLY.test(t)), [true, true, false, false, true]);
 console.log(`${ok}/${ok + bad} feed tests passed`); process.exit(bad ? 1 : 0);
