@@ -3,7 +3,7 @@
 // Discord calls this function directly (verify_jwt false); every request is checked with the app's PUBLIC key.
 // Settings live in bot_state: discord_public_key, discord_app_id, tracker_cfg {"pct":15,"owner_channel":"<id>"}.
 // The bot token (only needed to register the commands and post to the owner channel) is the Edge secret DISCORD_BOT_TOKEN.
-// 23 Dec 2026: ping buttons (🔔 choose-your-pings: each button adds/removes a role) and /check (what does it sell for, max to pay).
+// 23 Dec 2026: ping buttons (🔔 choose-your-pings: each button adds/removes a role) and /check (what does it sell for, max to pay: our price lists first, then live eBay for anything else).
 import nacl from "https://esm.sh/tweetnacl@1.0.3";
 import CONFIG_FILE from "../../../categories.json" with { type: "json" };   // console prices, same file the scanner uses
 
@@ -45,7 +45,7 @@ export const COMMANDS = [
     { type: 10, name: "costs", description: "Your selling costs: postage, packaging, fees (£). Leave empty if none", required: false, min_value: 0 } ] },
   { name: "mydeals", description: "See your logged deals and what you owe (only you can see this)" },
   { name: "check", description: "What does it sell for, and what's the most I should pay? (only you can see this)", options: [
-    { type: 3, name: "item", description: "e.g. Quest 3 512GB, PS5 Slim Disc, Sony XM5", required: true, max_length: 80 },
+    { type: 3, name: "item", description: "Anything: Quest 3 512GB, Sony XM5, RTX 4070, DJI Mini 3", required: true, max_length: 80 },
     { type: 10, name: "price", description: "The price you've been offered (£), to see your profit", required: false, min_value: 0 } ] },
   { name: "pings", description: "Choose which alerts ping you (only you can see this)" },
   { name: "owed", description: "Owner only: what everyone owes" },
@@ -142,15 +142,40 @@ async function check(q0: string, price: number | null): Promise<string> {
     const m = c.models.find((m: Any) => new RegExp(m.match).test(q));
     if (m && !new RegExp((c.wrong ?? []).slice(0, 4).join("|") || "(?!)").test(q)) row(`Used ${m.name}`, m.typical ?? m.strong, c.post_out, `(average sold price, checked ${c.prices_checked})`);
   }
+  // the 200 used items and 90 new ones we track (sold prices checked by hand, nudged daily by asking prices)
   if (!lines.length) {
-    const words = q.replace(/[^a-z0-9 ]/g, "").split(" ").filter((w) => w.length > 1 && !["the", "and", "with", "used", "new"].includes(w)).slice(0, 6);
-    if (words.length) {
-      const rows = await sb(`price_book?select=product,query,condition,resale,n,checked_at&n=gte.5&resale=gt.0&${words.map((w) => `query=ilike.*${encodeURIComponent(w)}*`).join("&")}&order=n.desc&limit=3`) ?? [];
-      for (const r of rows) if (Number(r.resale) >= 30) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
+    const [gems, news] = await Promise.all([sb("gem_watch?select=name,match,not_match,typical,post,adj,checked_at&active=eq.true&order=sort.asc"), sb("restock_watch?select=name,match,not_match,resale,post,adj,checked_at&active=eq.true&order=sort.asc")]).catch(() => [[], []]);
+    const on = (r: Any) => new RegExp(r.match).test(q) && !(r.not_match && new RegExp(r.not_match).test(q)), when = (r: Any) => new Date(r.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const g = (gems ?? []).find(on), n = (news ?? []).find(on);
+    if (g) row(`Used ${g.name}`, Number(g.typical) * Number(g.adj ?? 1), Number(g.post), `(real sold prices, checked ${when(g)})`);
+    if (n) row(`New ${n.name}`, Number(n.resale) * Number(n.adj ?? 1), Number(n.post), `(checked ${when(n)})`);
+  }
+  const words = q.replace(/[^a-z0-9. ]/g, "").split(" ").filter((w) => w.length > 1 && !["the", "and", "with", "used", "new", "for"].includes(w)).slice(0, 7);
+  if (!lines.length && words.length) {
+    // anything else: two live eBay searches (used and new), cheapest quarter of matching UK listings
+    const tk = JSON.parse((await sb("bot_state?select=value&key=eq.ebay_app_token"))?.[0]?.value ?? "{}");
+    if (tk.t && Date.parse(tk.exp) > Date.now() + 30000) {
+      const junk = /\b(case|cover|box only|empty|faulty|spares?|parts|repair|broken|cracked|for |compatible|replacement|protector|manual|strap|skin|charger only|cable)\b/;
+      const look = async (cond: string) => {
+        const p = new URLSearchParams({ q: words.join(" "), limit: "100", filter: `buyingOptions:{FIXED_PRICE},conditions:{${cond}},itemLocationCountry:GB,price:[5..3000],priceCurrency:GBP` });
+        const r = await fetch(`https://api.ebay.com/buy/browse/v1/item_summary/search?${p}`, { headers: { Authorization: `Bearer ${tk.t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(9000) });
+        if (!r.ok) { await r.body?.cancel(); return []; }
+        const all = ((await r.json()).itemSummaries ?? []).filter((x: Any) => { const t = String(x.title ?? "").toLowerCase(); return words.every((w) => t.includes(w)) && (junk.test(q) || !junk.test(t)); })
+          .map((x: Any) => Number(x.price?.value ?? 0) + Number(x.shippingOptions?.[0]?.shippingCost?.value ?? 0)).filter((x: number) => x > 0).sort((x: number, y: number) => x - y);
+        const mid = all[Math.floor(all.length / 2)] ?? 0; return all.filter((x: number) => x >= mid * 0.4);       // drops accessories that slipped through
+      };
+      const [used, fresh] = await Promise.all([look("USED"), look("NEW")]);
+      const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+      await sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: day, p_rows: [{ name: "ebay", calls: 2, limited: 0 }] }) }).catch(() => {});
+      for (const [n, x] of [["Used", used], ["New", fresh]] as [string, number[]][]) if (x.length >= 4) { const v = x[Math.floor(x.length * 0.25)]; row(`${n} ${q0}`, v, v >= 300 ? 10 : v >= 60 ? 6 : 4, `(live: near the cheapest of ${x.length} UK listings. That's what sellers ask, so check the sold prices below)`); }
     }
   }
+  if (!lines.length && words.length) {
+    const rows = await sb(`price_book?select=product,query,condition,resale,n,checked_at&n=gte.5&resale=gt.0&${words.map((w) => `query=ilike.*${encodeURIComponent(w)}*`).join("&")}&order=n.desc&limit=3`).catch(() => []) ?? [];
+    for (const r of rows) if (Number(r.resale) >= 30) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
+  }
   const link = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(q0)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1`;
-  return (lines.length ? lines.slice(0, 3).join("\n\n") : `I don't have a saved price for **${q0}** yet.`) + `\n\n[See real sold prices on eBay](<${link}>)`;
+  return (lines.length ? lines.slice(0, 3).join("\n\n") : `I couldn't find enough UK listings for **${q0}**. Try fewer words, like the model name only.`) + `\n\n[See real sold prices on eBay](<${link}>)`;
 }
 
 async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
@@ -167,7 +192,14 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
     return json({ type: 8, data: { choices: rows.filter((r: Any) => !typed || r.item.toLowerCase().includes(typed) || String(r.id) === typed)
       .map((r: Any) => ({ name: `#${r.id} ${r.item} (paid ${gbp(r.bought)})`.slice(0, 100), value: r.id })) } });
   }
-  if (cmd === "check") { const p = opt(i, "price"); return reply(await check(String(opt(i, "item") ?? ""), p === undefined ? null : Number(p))); }
+  if (cmd === "check") {                                       // answers "thinking..." at once, then fills in the price (eBay can take a few seconds)
+    const p = opt(i, "price"), item = String(opt(i, "item") ?? "");
+    bg.push((async () => {
+      const text = await check(item, p === undefined ? null : Number(p)).catch((e) => `Something went wrong, try again in a minute. (${(e as Error).message.slice(0, 80)})`);
+      await fetch(`${DISCORD}/webhooks/${i.application_id}/${i.token}/messages/@original`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text.slice(0, 1990), allowed_mentions: { parse: [] } }) }).then((r) => r.body?.cancel());
+    })());
+    return json({ type: 5, data: { flags: EPHEMERAL } });
+  }
   if (cmd === "pings") return json({ type: 4, data: { content: "**Your pings** (tap to switch on or off)", components: pingPanel(await pingRoles(), i.member?.roles ?? [], true), flags: EPHEMERAL } });
   if (cmd === "bought") {
     const item = String(opt(i, "item")).trim(), price = Number(opt(i, "price"));
