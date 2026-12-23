@@ -277,7 +277,7 @@ Fields:
 - "price": the real price in £ after any stated code/voucher (number). If several prices, the one for that exact product.
 - "delivery": delivery cost in £ (0 if free or not stated)
 - "catches": short list, only if true: "needs code", "in-store only", "membership needed", "account specific", "limited stock", "ships from China", "China ROM", "pre-order", "cashback claim", "marketplace seller"
-- "ebay_query": 2-6 words to find this exact model on eBay UK (brand + model + key spec, no colour)
+- "ebay_query": 2-6 words to find this exact model on eBay UK (brand + model + key spec, no colour, no "limited edition" colour names). LEGO: "LEGO" + the set number from the text, never a number you guessed
 - "must": 1-3 short lowercase tokens that a correct eBay title must contain. Use the distinctive model name/number people actually write in eBay titles (e.g. ["xm5"], ["poco","f7","pro"], ["rtx","5070"]), never generic words like sizes, "4k", "wireless" or long manufacturer part codes
   For RAM kits and SSDs buyers care about size and type, not the brand's product line: ebay_query like "32GB DDR5 6000 kit" with must ["32gb","ddr5"], or "2TB NVMe Gen4 SSD" with must ["2tb","nvme"]
 - "not": up to 4 lowercase tokens meaning a DIFFERENT model (e.g. ["xm4","xm6"] or ["lite","ultra"]; for desktop RAM ["sodimm","laptop","64gb"])
@@ -377,6 +377,12 @@ function mathsGate(d: Deal, a: Read, tight = false): string | null {
   if (!a.keep) return `AI: ${a.why || "not wanted"}`;
   if (!a.ebay_query) return "AI gave no search";
   if (!(a.price > 0)) return "no price";
+  const src = norm(`${d.title} ${d.desc}`);
+  // the AI may only price a LEGO set whose number is really in the post (it once guessed a £560 set for a £36 one)
+  if (/lego/.test(src)) { const no = a.ebay_query.match(/\b\d{5,6}\b/)?.[0]; if (!no || !src.includes(no)) return "LEGO set number not in the post"; }
+  // "A £36, B £42, C £13.80": several products in one post, so one price can't be matched to one item
+  const pounds = new Set((norm(d.title).match(/£ ?[\d,.]+/g) ?? []).map((x) => x.replace(/[£ ,]/g, "").replace(/\.0*$/, "")));
+  if (pounds.size >= 2 && !/\b(was|rrp|code|deliver\w*|app|account|off|with|from|save|cash ?back|voucher|members?|student|sign ?-?up)\b/.test(norm(d.title))) return "several products in one post";
   if (a.glitch || d.glitchWords || !tight || shortage(d, a)) return null;
   if (!(a.rrp > 0)) return "no normal price";
   if (a.price > a.rrp * CFG.mathsGate) return `only ${Math.round((1 - a.price / a.rrp) * 100)}% under normal (${money(a.rrp)})`;
@@ -576,7 +582,10 @@ function card(d: Deal, a: Read, c: Check, p: ReturnType<typeof profitOf>, lane: 
   }
   if (a.catches.length) fields.push({ name: "Catches", value: a.catches.map((x) => x.toUpperCase()).join(" · "), inline: false });
   fields.push({ name: "Check before buying", value: `[eBay sold prices](${c.sold_url}) · [${d.source === "camel" ? "Amazon page" : "deal page"}](${d.link})${lane === "error" ? "\nPrice errors are often cancelled: buy only what you're happy to have refunded." : ""}${d.source === "camel" ? "\nCheck it's sold by Amazon and new, not a marketplace seller." : ""}`, inline: false });
-  const ping = !!L.ping && !test, pg = L.ping ? pingOf(L.ping) : null;
+  // 3.5x the price with nobody calling it a glitch is usually the wrong product: show it, don't ping
+  const tooGood = c.resale > p.cost * 3.5 && !d.glitchWords && !d.heat;
+  if (tooGood) fields.splice(3, 0, { name: "⚠️ Looks too good", value: "Make sure the shop's item is exactly the one in the eBay sold prices.", inline: false });
+  const ping = !!L.ping && !test && !tooGood, pg = L.ping ? pingOf(L.ping) : null;
   return {
     content: ping ? `${pg!.text} ${L.head}: ${a.product} · ${money(p.privateP)} profit` : (test ? "🧪 Test card (not a real alert)" : undefined),
     allowed_mentions: ping ? pg!.allowed : { parse: [] },
@@ -602,6 +611,7 @@ function restockCard(d: Deal, r: Restock, test = false) {
         { name: "Buy", value: `**${money(d.price!)}** at ${d.merchant || "shop"} (normal ${money(Number(r.w.rrp))})`, inline: true },
         { name: "Sells new on eBay", value: `~${money(Number(r.w.resale))}${r.extra ? ` + ~${money(r.extra)} for ${r.extraWhat}` : ""}\n(sold prices checked ${new Date(r.w.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
         { name: "Profit each", value: `**~${money(r.privateP)}** private · ~${money(r.businessP)} as business`, inline: true },
+        ...(d.price! < Number(r.w.rrp) * 0.93 ? [{ name: "⚠️ Cheaper than normal", value: "Check the shop itself is selling it (not a marketplace seller) and that it's new. Too-cheap console posts are sometimes fake or out of date.", inline: false }] : []),
         { name: "How to do it", value: `Keep it sealed, list it the same day, ship the box as it came. Shops limit how many you can order.\n[deal page](${d.link}) · [eBay sold prices](${soldUrl(q, "new")})`, inline: false },
       ],
       ...(d.img ? { thumbnail: { url: d.img } } : {}),
@@ -1080,6 +1090,7 @@ async function discordAdmin(b: Record<string, any>): Promise<unknown> {
     }
     case "find_members": { const r = await botApi("GET", `/guilds/${GUILD}/members/search?limit=25&query=${encodeURIComponent(b.query ?? "")}`); return (r.j ?? []).map?.((m: any) => ({ id: m.user.id, name: m.user.username, bot: !!m.user.bot, roles: m.roles })) ?? r; }
     case "assign": { const out: unknown[] = []; for (const u of b.users ?? []) for (const r of b.roles ?? []) out.push((await botApi("PUT", `/guilds/${GUILD}/members/${u}/roles/${r}`)).status); return out; }
+    case "role_edit": { const out: unknown[] = []; for (const id of b.ids ?? []) out.push((await botApi("PATCH", `/guilds/${GUILD}/roles/${id}`, b.payload)).status); return out; }
     case "say": return await botApi("POST", `/channels/${b.channel}/messages`, b.payload);
     case "edit": return await botApi("PATCH", `/channels/${b.channel}/messages/${b.message}`, b.payload);
     case "pin": return await botApi("PUT", `/channels/${b.channel}/pins/${b.message}`);
