@@ -20,4 +20,6 @@ is("first look: only real bargains", [c0.drops.length, c0.bargains.map((x) => x.
 const c1 = F.changes([it(1, "DJI Mini 4", 120), it(2, "Bose speaker", 99, 200)], c0.now);
 is("price cut spotted", [c1.drops.map((x) => [x.title, x.was]), c1.bargains.length, c1.now["3"]], [[["DJI Mini 4", 200]], 0, 100]);
 is("retro games are not consoles", ["Slime MoriMori Dragon Quest 3 – Boxed – 3DS (JAP)", "Zelda - 3DS", "Nintendo 3DS XL console blue", "New Nintendo 3DS Black", "Mario Kart 7 (3DS)"].map((t) => F.GAME_ONLY.test(t)), [true, true, false, false, true]);
+const ex = [90.83, 83.33, 66.66, 165.83, 499.17, 207.5, 41.66, 29.17, 832.5, 124.99].map((p, k) => it(k, "x", p, k ? undefined : 140.83)); is("VAT missing", [F.vatFix(ex), ex[0].price, ex[0].was, ex[4].price], [true, 109, 169, 599]);
+const inc = [99.99, 45, 12.5, 199, 349.95, 20, 31.2, 8.99, 65].map((p, k) => it(k, "x", p)); is("normal prices left alone", [F.vatFix(inc), inc[0].price], [false, 99.99]);
 console.log(`${ok}/${ok + bad} feed tests passed`); process.exit(bad ? 1 : 0);

@@ -62,3 +62,13 @@ export function changes(items: Item[], old: Prices | null, maxPrice = 500): { dr
   const save = (i: Item) => (i.was ?? 0) - i.price;
   return { drops: drops.sort((a, b) => save(b) - save(a)), bargains: bargains.sort((a, b) => save(b) - save(a)), now };
 }
+
+// some shops' feeds leave the VAT off (£90.83 for a £109 item). Spot it from the pennies: hardly any price looks normal until you add 20%
+export function vatFix(items: Item[]): boolean {
+  const nice = (n: number) => [0, 1, 45, 49, 50, 75, 89, 90, 95, 97, 98, 99].includes(Math.round(n * 100) % 100), x = items.filter((i) => i.price >= 5);
+  if (x.length < 8) return false;
+  const odd = x.filter((i) => !nice(i.price)), fixed = odd.filter((i) => nice(Math.round(i.price * 120) / 100));
+  if (odd.length < x.length * 0.45 || fixed.length < odd.length * 0.7) return false;
+  for (const i of items) { i.price = Math.round(i.price * 120) / 100; if (i.was) i.was = Math.round(i.was * 120) / 100; }
+  return true;
+}
