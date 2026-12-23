@@ -141,11 +141,11 @@ async function check(q0: string, price: number | null): Promise<string> {
     const m = c.models.find((m: Any) => new RegExp(m.match).test(q));
     if (m && !new RegExp((c.wrong ?? []).slice(0, 4).join("|") || "(?!)").test(q)) row(`Used ${m.name}`, m.typical ?? m.strong, c.post_out, `(average sold price, checked ${c.prices_checked})`);
   }
-  if (lines.length < 2) {
+  if (!lines.length) {
     const words = q.replace(/[^a-z0-9 ]/g, "").split(" ").filter((w) => w.length > 1 && !["the", "and", "with", "used", "new"].includes(w)).slice(0, 6);
     if (words.length) {
       const rows = await sb(`price_book?select=product,query,condition,resale,n,checked_at&n=gte.5&resale=gt.0&${words.map((w) => `query=ilike.*${encodeURIComponent(w)}*`).join("&")}&order=n.desc&limit=3`) ?? [];
-      for (const r of rows) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
+      for (const r of rows) if (Number(r.resale) >= 30) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
     }
   }
   const link = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(q0)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1`;
