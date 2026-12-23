@@ -1117,7 +1117,11 @@ Deno.serve(async (req) => {
     if (lim >= 9000) { CFG.ebayDayStop = Math.round(lim * 0.95); CFG.ebayPerDay = Math.max(CFG.ebayPerDay, 1500); CFG.bookRefreshPerDay = 200; }
     await loadExhausted();
     let out: unknown;
-    if (mode === "discord") out = await discordAdmin(await req.json().catch(() => ({})));
+    if (mode === "discord") {                              // needs the owner key from bot_state (SQL: public.owner_tool adds it)
+      const k = await getState("owner_key");
+      if (!k || req.headers.get("x-owner-key") !== k) return Response.json({ error: "owner key needed" }, { status: 403 });
+      out = await discordAdmin(await req.json().catch(() => ({})));
+    }
     else if (mode === "unpost") {
       const id = u.searchParams.get("msg") ?? "";
       const [ch, m] = id.split(":");
