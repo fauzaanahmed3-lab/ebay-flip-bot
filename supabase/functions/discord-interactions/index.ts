@@ -297,6 +297,8 @@ Deno.serve(async (req: Request) => {
     const mode = url.searchParams.get("mode");
     if (mode === "register") return json(await register());
     if (mode === "weekly") return json(await weekly().catch((e) => ({ ok: false, error: (e as Error).message })));
+    // live eBay look-ups cost calls, so testing /check by URL needs the owner key (SQL: public.owner_call)
+    if (mode === "check" && req.headers.get("x-owner-key") !== (await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value) return json({ error: "owner key needed" }, 403);
     if (mode === "check") return json({ text: await check(url.searchParams.get("item") ?? "", url.searchParams.get("price") ? Number(url.searchParams.get("price")) : null) });
     if (mode === "setup") return json(await setup().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "health") {
