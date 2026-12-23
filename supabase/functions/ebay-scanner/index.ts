@@ -809,8 +809,8 @@ async function digest(R: Run): Promise<Any> {
   }));
   live.sort((a, b) => b.w - a.w);
   const shop = await sb(`shop_deals?select=title,link,merchant,price,profit,lane&stage=eq.posted&lane=in.(flip,more,restock,error)&profit=gte.30&updated_at=gte.${new Date(Date.now() - 20 * 3600e3).toISOString()}&order=profit.desc&limit=6`).catch(() => []) ?? [];
-  const l1 = live.slice(0, 8).map(({ r, w, price }, i) => `**${i + 1}.** [${r.variant}](${r.url}) · £${Math.round(price + Number(r.shipping || 0))}${r.suggested_offer ? ` (offer £${r.suggested_offer})` : ""} → **~£${w}** profit${r.delivery === "collection" ? " · collection" : ""}${r.location ? ` · ${r.location}` : ""}`);
-  const l2 = shop.map((x: Any) => `${x.lane === "restock" ? "🎮" : x.lane === "error" ? "🎟️" : "🛒"} [${String(x.title).slice(0, 70)}](${x.link}) · ${x.price ? `£${Math.round(x.price)} at ` : ""}${x.merchant || "shop"} → **~£${Math.round(x.profit)}**`);
+  const l1 = live.slice(0, 8).map(({ r, w, price }, i) => `**${i + 1}.** [${r.variant}](${String(r.url).split("?")[0]}) · £${Math.round(price + Number(r.shipping || 0))}${r.suggested_offer ? ` (offer £${r.suggested_offer})` : ""} → **~£${w}** profit${r.delivery === "collection" ? " · collection" : ""}${r.location ? ` · ${r.location}` : ""}`);
+  const l2 = shop.map((x: Any) => `${x.lane === "restock" ? "🎮" : x.lane === "error" ? "🎟️" : "🛒"} [${String(x.title).slice(0, 60)}](${String(x.link).split("?")[0]}) · ${x.price ? `£${Math.round(x.price)} at ` : ""}${x.merchant || "shop"} → **~£${Math.round(x.profit)}**`);
   LOG.push(`⭐ digest: ${rows.length} recent, ${ranked.length} worth checking, ${live.length} still live, ${shop.length} shop deals`);
   if (!l1.length && !l2.length) return { live: 0, shop: 0, posted: false };
   const fields: Any[] = [];

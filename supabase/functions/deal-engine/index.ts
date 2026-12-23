@@ -141,14 +141,14 @@ async function readHotUKDeals(): Promise<Deal[]> {
     const merch = it.match(/<pepper:merchant\s+name="([^"]*)"(?:\s+price="([^"]*)")?/);
     const title = tag("title");
     const desc = strip(tag("description")).slice(0, 700);
-    const link = tag("link") || tag("guid");
+    const link = tag("link") || tag("guid");             // the id keeps the raw link (same ids as before v13)
     const priceText = merch?.[2] ?? title.match(/£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? "";
     const p = priceText.match(/[\d,]+(?:\.\d+)?/)?.[0];
     const price = /free/i.test(priceText) ? 0 : p ? Number(p.replace(/,/g, "")) : null;
     const pub = tag("pubDate");
     return {
-      id: `hukd:${link.match(/-(\d+)$/)?.[1] ?? link}`, source: "hukd", title, link,
-      merchant: merch?.[1] ?? "", price, category: tag("category"),
+      id: `hukd:${link.match(/-(\d+)$/)?.[1] ?? link}`, source: "hukd", title, link: link.split("?")[0],
+      merchant: unxml(unxml(merch?.[1] ?? "")), price, category: tag("category"),
       posted_at: pub ? new Date(pub).toISOString() : null, desc,
       glitchWords: GLITCH.test(norm(`${title} ${desc}`)),
       img: it.match(/<media:content[^>]*url="([^"]+)"/)?.[1],
@@ -175,7 +175,7 @@ async function readHot(): Promise<Deal[]> {
     const link = cd("guid") || cd("link"), merch = it.match(/<pepper:merchant\s+name="([^"]*)"(?:\s+price="([^"]*)")?/);
     const p = (merch?.[2] ?? title.match(/£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? "").match(/[\d,]+(?:\.\d+)?/)?.[0];
     const desc = strip(cd("description")).slice(0, 700);
-    out.push({ id: `hot:${link.match(/-(\d+)$/)?.[1] ?? link}`, source: "hot", title, link, merchant: merch?.[1] ?? "", price: p ? Number(p.replace(/,/g, "")) : null,
+    out.push({ id: `hot:${link.match(/-(\d+)$/)?.[1] ?? link}`, source: "hot", title, link: link.split("?")[0], merchant: unxml(unxml(merch?.[1] ?? "")), price: p ? Number(p.replace(/,/g, "")) : null,
       category, posted_at: pub ? new Date(pub).toISOString() : null, desc, glitchWords: GLITCH.test(norm(`${title} ${desc}`)), heat, img: it.match(/<media:content[^>]*url="([^"]+)"/)?.[1] });
   }
   return out;
