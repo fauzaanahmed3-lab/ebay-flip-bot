@@ -98,7 +98,8 @@ async function balance(userId: string): Promise<[number, number]> {
 // ---------- ping roles ----------
 const PINGS: [string, string, string][] = [   // key in bot_state ping_roles, label, emoji
   ["hot", "Hot eBay deals", "🔴"], ["risky", "Risky + collection", "🎲"], ["restocks", "Console restocks", "🎮"],
-  ["errors", "Price errors", "🎟️"], ["shop", "Shop deals (tech)", "🛒"], ["more", "LEGO, tools, home", "🛍️"]];
+  ["errors", "Price errors", "🎟️"], ["shop", "Shop deals (tech)", "🛒"], ["more", "LEGO, tools, home", "🛍️"],
+  ["gems", "Hidden gems (GPUs etc.)", "💎"], ["drops", "Limited drops + ACs", "🃏"]];
 async function pingRoles(): Promise<Record<string, string>> {
   return JSON.parse((await sb("bot_state?select=value&key=eq.ping_roles"))?.[0]?.value ?? "{}");
 }

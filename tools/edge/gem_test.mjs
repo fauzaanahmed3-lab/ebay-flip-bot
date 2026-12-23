@@ -1,0 +1,68 @@
+// node tools/edge/gem_test.mjs   (offline tests for the hidden-gems scanner; reads tools/data/gem_watch.json)
+import { execSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+const root = path.resolve(import.meta.dirname, "../.."), out = mkdtempSync(path.join(tmpdir(), "gem-"));
+for (const [d, f] of [["ebay-scanner", "logic.ts"], ["ebay-scanner", "guards.ts"], ["gem-scanner", "gems.ts"]]) { mkdirSync(path.join(out, d), { recursive: true }); writeFileSync(path.join(out, d, f), readFileSync(`${root}/supabase/functions/${d}/${f}`, "utf8").replace(/(from ".*)\.ts"/g, '$1.js"')); }
+try { execSync(`tsc ${out}/gem-scanner/gems.ts ${out}/ebay-scanner/guards.ts --target es2022 --module es2022 --skipLibCheck --rootDir ${out} --outDir ${out}`, { stdio: "pipe" }); } catch (e) { const t = String(e.stdout); if (/gems\.ts/.test(t)) console.log(t); }
+writeFileSync(path.join(out, "package.json"), '{"type":"module"}');
+const T = await import(path.join(out, "gem-scanner/gems.js")), W = JSON.parse(readFileSync(`${root}/tools/data/gem_watch.json`, "utf8"));
+let ok = 0, bad = 0;
+const is = (n, g, w) => { if (JSON.stringify(g) === JSON.stringify(w)) ok++; else { bad++; console.log(`✗ ${n}: got ${JSON.stringify(g)}, want ${JSON.stringify(w)}`); } };
+const m = (s, t) => T.matchGem(W, s, t)?.id ?? null;
+for (const [s, t, w] of [
+  ["gpu", "KFA2 GeForce RTX 3060 1-Click OC 12GB GDDR6 PCIe HDMI DP Fan", "rtx3060"],
+  ["gpu", "MSI NVIDIA GeForce RTX 3060 Ventus 2X OC 12GB GDDR6 Graphics Card Tested", "rtx3060"],
+  ["gpu", "Gigabyte RTX 3060 8GB Gaming OC", null],
+  ["gpu", "ASUS TUF RTX 3060 Ti 8GB", "rtx3060ti"],
+  ["gpu", "NVIDIA RTX3070 Founders Edition 8GB", "rtx3070"],
+  ["gpu", "Zotac RTX 3070Ti Trinity", "rtx3070ti"],
+  ["gpu", "EVGA RTX 3080 FTW3 Ultra 10GB", "rtx3080"],
+  ["gpu", "RTX 3080 Ti Founders Edition 12GB", "rtx3080ti"],
+  ["gpu", "Zotac Geforce Rtx 3060 12GB Blower Fan *FAULTY*", null],
+  ["gpu", "Gaming PC Ryzen 5 5600 RTX 3060 12GB 16GB RAM", null],
+  ["gpu", "ASUS ROG laptop RTX 3070", null],
+  ["gpu", "RTX 4070 SUPER Windforce 12GB", "rtx4070s"],
+  ["gpu", "Gigabyte RTX 4070 Windforce OC 12GB", "rtx4070"],
+  ["gpu", "RTX 4070 Ti Gaming X Trio", null],
+  ["gpu", "Sapphire Pulse Radeon RX 6700 XT 12GB", "rx6700xt"],
+  ["gpu", "XFX RX 6800 XT Merc 319 16GB", "rx6800xt"],
+  ["gpu", "Powercolor RX 6800 Fighter 16GB", "rx6800"],
+  ["gpu", "RTX 3080 Founders Edition BOX ONLY", null],
+  ["gpu", "EKWB waterblock for RTX 3080", null],
+  ["mix1", "Pioneer DJ DDJ-FLX4 2 Channel Controller", "ddjflx4"],
+  ["mix1", "Pioneer DDJ-400 rekordbox controller boxed", "ddj400"],
+  ["mix1", "Decksaver cover for DDJ-400", null],
+  ["mix1", "Sonos Beam (Gen 2) Soundbar Black", "sonosbeam2"],
+  ["mix1", "Sonos Beam Gen 1 white", "sonosbeam1"],
+  ["mix1", "Sonos Arc Ultra", null],
+  ["mix1", "Sonos Arc wall mount bracket", null],
+  ["mix2", "Apple Mac mini M1 8GB 256GB 2020", "macm1_8"],
+  ["mix2", "Apple Mac mini M1 16GB 512GB", "macm1_16"],
+  ["mix2", "Apple Mac Mini M4 16GB 256GB 2024", "macm4"],
+  ["mix2", "Sony PlayStation VR2 headset with controllers", "psvr2"],
+  ["mix2", "PSVR2 Horizon game code", null],
+  ["mix2", "Sage Barista Pro Espresso Machine SES878", "sagepro"],
+  ["mix2", "Sage Barista Express Impress", "sageexpimpress"],
+  ["ram", "Corsair Vengeance 32GB (2x16GB) DDR5 6000MHz", "ddr5_32"],
+  ["ram", "32GB DDR5 SODIMM laptop RAM", null],
+  ["ram", "Corsair Vengeance LPX 32GB (2 x 16GB) DDR4 3200MHz desktop", "ddr4_32"],
+  ["ram", "Samsung 32GB DDR4 ECC RDIMM server", null],
+  ["ssd", "Samsung 990 Pro 2TB NVMe M.2 SSD", "ssd2"],
+  ["ssd", "WD Black SN850X 4TB NVMe", "ssd4"],
+  ["ssd", "2TB SATA SSD Crucial MX500", null],
+]) is(t, m(s, t), w);
+const g = (id) => W.find((x) => x.id === id), it = (price, ship, o = []) => ({ price: { value: price }, shippingOptions: ship === null ? [] : [{ shippingCost: { value: ship } }], buyingOptions: ["FIXED_PRICE", ...o] });
+is("cheap 3070 = deal", T.priceGem(g("rtx3070"), it(200, 5)).verdict, "deal");
+is("3070 at market = nothing", T.priceGem(g("rtx3070"), it(290, 5)).verdict, null);
+is("£60 3070 = too cheap", T.priceGem(g("rtx3070"), it(60, 5)).verdict, null);
+const of = T.priceGem(g("rtx3070"), it(235, 0, ["BEST_OFFER"]));
+is("a little dear + offers on = offer", [of.verdict, of.offer < 235 && of.offer >= 200, of.profit >= 40], ["offer", true, true]);
+const tc = (description) => T.textCheck({ conditionId: "3000", condition: "Used", description });
+is("artifacts", !!tc("Card works but shows artifacts in games"), true);
+is("no artifacts is fine", !!tc("Fully tested, no artifacts, runs great. Fans spin quietly."), false);
+is("no display", !!tc("Selling as gives no display output"), true);
+is("due at minute 0", T.due(T.SWEEPS, 12, 0, false).map((x) => x.id), ["gpu"]);
+const day = []; for (let h = 0; h < 24; h++) for (let i = 0; i < 60; i++) day.push(...T.due(T.SWEEPS, h, i, false)); is("under 750 searches a day", day.length < 750, true);
+console.log(`${ok}/${ok + bad} gem tests passed (${day.length} searches a day)`); process.exit(bad ? 1 : 0);

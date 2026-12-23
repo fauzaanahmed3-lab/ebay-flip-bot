@@ -108,7 +108,7 @@
       "fast_queries": [
         "meta quest 3"
       ],
-      "fast_every_min": 1,
+      "fast_every_min": 2,
       "must_have": "\\b(quest|oculus|meta)\\b",
       "extra_band": 20
     },

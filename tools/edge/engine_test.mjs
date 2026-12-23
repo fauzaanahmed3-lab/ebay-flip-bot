@@ -103,5 +103,17 @@ is("scout: holiday", sc("7 Night Vintage Bus Stay With Pool & Hot Tub", 491, "Tr
 is("scout: whisky", sc("Tamnavulin Speyside Single Malt Scotch Whisky 70cl", 25, "Groceries"), false);
 is("scout: cheap", sc("Kilner Butter Churner", 12), false);
 is("scout: sim", sc("24M Sim Only 100GB", 132), false);
+// seasonal + limited drops (tools/data/flip_watch.json)
+const { readFileSync } = await import("node:fs");
+const F = JSON.parse(readFileSync(`${root}/tools/data/flip_watch.json`, "utf8")).map((x) => ({ ...x, checked_at: "2026-12-23" }));
+const fw = (t, p, o = {}) => { const r = T.matchRestock(D(t, p, { category: "Home & Living", ...o }), F); return r ? [r.w.id, r.privateP] : null; };
+is("CPC 10000 ex VAT", fw("Portable Air Conditioning 10000BTU Unit with Heat Function, White - pre-order April delivery", 201.02, { merchant: "CPC Farnell" })?.[0], "ac_10");
+is("dear 12000", fw("Air Pro 4-in-1 Portable Air Conditioner 12000 BTU Smart Wifi", 399.99), null);
+is("Cirro at RRP", fw("Meaco Cirro 12000 BTU Smart Portable Air Conditioner", 519.99)?.[0], "ac_cirro12");
+is("wall unit", fw("Samsung 12000 BTU A++ Smart Wall Mounted Air Conditioner", 280), null);
+is("hair conditioner", fw("Head & Shoulders Hair Conditioner", 3.3), null);
+is("ETB at RRP", fw("Pokemon TCG 30th Celebration Elite Trainer Box", 49.99)?.[0], "pk_30");
+is("ETB too dear", fw("Pokemon Ascended Heroes Elite Trainer Box", 79.99), null);
+is("ETB profit sensible", (fw("Pokemon TCG 30th Celebration Elite Trainer Box", 49.99)?.[1] ?? 0) >= 14, true);
 console.log(`${ok}/${ok + bad} engine tests passed`);
 process.exit(bad ? 1 : 0);

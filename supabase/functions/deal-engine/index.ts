@@ -393,7 +393,8 @@ function mathsGate(d: Deal, a: Read, tight = false): string | null {
 const shortage = (d: Deal, a: Read) => SHORTAGE.test(norm(`${d.title} ${a.product}`));
 
 // ---------------- console restocks (hand-set prices, no AI, no eBay call: the fastest path) ----------------
-type Watch = { id: string; name: string; match: string; not_match: string | null; rrp: number; resale: number; post: number; sold_query: string | null; checked_at: string };
+// kind "console" (default) · "season" = stock up now, sell in a heatwave etc. · "drop" = limited release at shop price. buy_max / min_profit / note are per row.
+type Watch = { id: string; name: string; match: string; not_match: string | null; rrp: number; resale: number; post: number; sold_query: string | null; checked_at: string; kind?: string; buy_max?: number | null; min_profit?: number | null; note?: string | null };
 let WATCH: Watch[] | null = null;
 async function loadWatch(): Promise<Watch[]> {
   if (!WATCH) WATCH = ((await sb("restock_watch?select=*&active=eq.true&order=sort.asc").catch(() => [])) ?? []) as Watch[];
@@ -415,11 +416,15 @@ function matchRestock(d: Deal, watch: Watch[]): Restock | null {
   for (const w of watch) {
     if (!new RegExp(w.match).test(t) || (w.not_match && new RegExp(w.not_match).test(t))) continue;
     if (d.price < w.rrp * 0.55) return null;                      // a game or accessory, or an error: let the AI read it
-    const [extra, extraWhat] = extrasOf(t);
+    const special = !!w.kind && w.kind !== "console";
+    // trade shops often show prices without VAT
+    const pay = special && /\b(cpc|farnell|rs components)\b/i.test(d.merchant) ? Math.round(d.price * 1.2) : d.price;
+    if (w.buy_max && pay > Number(w.buy_max)) return null;
+    const [extra, extraWhat] = special ? [0, ""] as [number, string] : extrasOf(t);
     const sell = Number(w.resale) + extra;
-    const privateP = Math.round(netSale(sell) - Number(w.post) - CFG.pack - d.price);
-    const businessP = Math.round(sell * 0.915 - 0.3 - Number(w.post) - CFG.pack - d.price);
-    return privateP >= 10 ? { w, extra, extraWhat, privateP, businessP } : null;
+    const privateP = Math.round(netSale(sell) - Number(w.post) - CFG.pack - pay);
+    const businessP = Math.round(sell * (special ? 0.872 : 0.915) - 0.4 - Number(w.post) - CFG.pack - pay);
+    return privateP >= Number(w.min_profit ?? 10) ? { w, extra, extraWhat, privateP, businessP } : null;
   }
   return null;
 }
@@ -600,7 +605,29 @@ function card(d: Deal, a: Read, c: Check, p: ReturnType<typeof profitOf>, lane: 
     }],
   };
 }
+const SPECIAL: Record<string, { ch: string; ping: string; head: string; color: number; min: number }> = {
+  season: { ch: "season", ping: "drops", head: "❄️ BUY NOW, SELL IN SUMMER", color: 0x3FA9F5, min: 60 },
+  drop: { ch: "drops", ping: "drops", head: "🃏 LIMITED DROP", color: 0xF39C12, min: 18 },
+};
+const chOf = (r: Restock) => SPECIAL[r.w.kind ?? ""]?.ch ?? "restocks";
+function specialCard(d: Deal, r: Restock, test: boolean) {
+  const K = SPECIAL[r.w.kind!], ping = !test && r.privateP >= K.min && !!ROLES[K.ping], pg = pingOf(K.ping), vat = /\b(cpc|farnell|rs components)\b/i.test(d.merchant);
+  return {
+    content: ping ? `${pg.text} ${K.head}: ${r.w.name} at ${money(d.price!)}` : (test ? "🧪 Test card (not a real alert)" : undefined),
+    allowed_mentions: ping ? pg.allowed : { parse: [] }, flags: ping ? 0 : 4096,
+    embeds: [{ title: `${K.head} · ${r.w.name}`.slice(0, 250), url: d.link, color: K.color, description: d.title.slice(0, 300),
+      fields: [
+        { name: "Buy", value: `**${money(d.price!)}** at ${d.merchant || "shop"}${vat ? "\n(may be before VAT: +20%)" : ""}`, inline: true },
+        { name: r.w.kind === "season" ? "Sold for on eBay" : "Sells sealed for", value: `~${money(Number(r.w.resale))}\n(sold prices checked ${new Date(r.w.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
+        { name: "Profit each", value: `**~${money(r.privateP)}** private · ~${money(r.businessP)} as business\n(after fees + ~${money(Number(r.w.post))} postage${vat ? " + VAT" : ""})`, inline: true },
+        ...(r.w.note ? [{ name: "Good to know", value: r.w.note, inline: false }] : []),
+        { name: "Links", value: `[deal page](${d.link}) · [eBay sold prices](${soldUrl(r.w.sold_query ?? r.w.name, "new")})`, inline: false }],
+      ...(d.img ? { thumbnail: { url: d.img } } : {}),
+      footer: { text: `${SRC_NAME[d.source] ?? d.source}${d.posted_at ? ` · ${ago(d.posted_at, d.source)}` : ""}${test ? " · TEST" : ""}` }, timestamp: new Date().toISOString() }],
+  };
+}
 function restockCard(d: Deal, r: Restock, test = false) {
+  if (SPECIAL[r.w.kind ?? ""]) return specialCard(d, r, test);
   const ping = r.privateP >= CFG.restockPing && !test, pg = pingOf("restocks");
   const q = r.w.sold_query ?? r.w.name;
   return {
@@ -834,10 +861,10 @@ async function run(mode: "run" | "dry", log: string[]): Promise<Trace[]> {
     const key = `restock|${r.w.id}|${(d.merchant || "shop").toLowerCase()}`;
     try {
       const dupe = write && await alreadyPosted(key, d.price!);
-      const msg = write && !dupe ? await postLane("restocks", restockCard(d, r)) : null;
+      const msg = write && !dupe ? await postLane(chOf(r), restockCard(d, r)) : null;
       traces.push({ id: d.id, title: d.title, price: d.price, stage: dupe ? "dupe" : write ? "posted" : "would_post", reason: `${r.w.name} in stock`, lane: "restock", profit: r });
-      log.push(`🎮 ${r.w.name} ${money(d.price!)} at ${d.merchant}: ~${money(r.privateP)} each${dupe ? " (already posted)" : ""}`);
-      if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: dupe ? "dupe" : "posted", lane: dupe ? null : "restock", reason: `${r.w.name} in stock`, resale: Number(r.w.resale) + r.extra,
+      log.push(`${SPECIAL[r.w.kind ?? ""] ? "❄️🃏" : "🎮"} ${r.w.name} ${money(d.price!)} at ${d.merchant}: ~${money(r.privateP)} each${dupe ? " (already posted)" : ""}`);
+      if (write) await sb(`shop_deals?id=eq.${encodeURIComponent(d.id)}`, { method: "PATCH", body: JSON.stringify({ stage: dupe ? "dupe" : "posted", lane: dupe ? null : (SPECIAL[r.w.kind ?? ""] ? r.w.kind : "restock"), reason: `${r.w.name} in stock`, resale: Number(r.w.resale) + r.extra,
         profit: r.privateP, msg_id: msg, pkey: key, updated_at: new Date().toISOString() }) });
     } catch (e) { log.push(`❌ restock ${d.title.slice(0, 40)}: ${(e as Error).message}`); }
   }
@@ -1076,7 +1103,7 @@ async function testOne(body: Record<string, unknown>, post: boolean) {
   if (body.source) d.source = String(body.source);
   if (body.was) d.was = Number(body.was);
   const rs = matchRestock(d, await loadWatch());
-  if (rs) { const pay = restockCard(d, rs, true); return { restock: rs, card: pay, msg: post ? await postLane("restocks", pay) : null }; }
+  if (rs) { const pay = restockCard(d, rs, true); return { restock: rs, card: pay, msg: post ? await postLane(chOf(rs), pay) : null }; }
   if (d.source === "test" && isMoney({ ...d, source: "hukd" })) return { money: true, key: moneyKey(d) };
   const trace: Record<string, unknown> = { gate: gate(d) ?? "pass" };
   if (trace.gate !== "pass") return trace;
