@@ -35,6 +35,10 @@ keep("no overheating", "ps5", "Sony PlayStation 5 Disc Edition 825GB console", 3
 keep("return wording", "ps5", "Sony PlayStation 5 Disc Edition 825GB console", 380, "Fully working. If it does not work contact me for a refund.");
 keep("photo wording", "ps5", "Sony PlayStation 5 Disc Edition 825GB console", 380, "The photo is of the actual console. Please see the pictures. Photos are of the item you will receive. Includes controller.");
 keep("disc won't be included", "ps5", "Sony PlayStation 5 Disc Edition 825GB console", 380, "Great condition, doesn't freeze. Games not included.");
+rej("Japan-only Switch 2", "switch2", "Nintendo Switch 2 Console With joy cons - Japanese language", 270, "Great condition");
+rej("Japan-only in description", "switch2", "Nintendo Switch 2 console 256GB boxed", 270, "Please note the system only supports Japanese.");
+keep("multi-language Switch 2 from Japan", "switch2", "Nintendo Switch 2 console 256GB boxed", 270, "Bought in Japan, multi-language version, works in English.");
+keep("normal Switch 2", "switch2", "Nintendo Switch 2 console 256GB boxed", 270, "UK model, not the Japanese version. All boxed.");
 is("digital in the description", go("ps5", "Sony PlayStation 5 Slim Console White/Black with DualSense Controller", 380, "This is the digital edition so no disc drive").model, "PS5 Slim Digital");
 is("digital in item specifics", go("ps5", "PlayStation 5 Slim Console and Controller with box mint condition", 380, "Great console", {}, [["Model", "Sony PlayStation 5 Digital Edition"]]).model, "PS5 Slim Digital");
 is("really a disc one", go("ps5", "Sony PlayStation 5 Slim Disc Edition Console 1TB", 380, "PS5 slim disc edition, can also play digital games", {}, [["Model", "Sony PlayStation 5 Slim Blu-Ray Edition"]]).model, "PS5 Slim Disc");

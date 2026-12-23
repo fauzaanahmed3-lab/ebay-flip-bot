@@ -35,6 +35,12 @@ export function guard(C: Any, cat: Any, cand0: Any, details: Any): Guard {
   const fault = found(FAULT, text);
   if (fault) return { cand, reject: `description says "${fault}"`, noPad: false };
 
+  // the Japan-only Switch 2 is locked to Japanese and Japanese accounts, so it sells for a lot less here
+  if (cat.id === "switch2") {
+    const jp = found(String.raw`\bjapan(ese)?[ -]+(language|version|model|edition|region|only|system|import|console|domestic)\b|\b(only|just|locked) (\w+ ){0,3}japanese\b|\bjapanese[ -]language\b`, `${title}. ${text}`);
+    if (jp && !/\bmulti[ -]?(language|lingual)\b/.test(`${title} ${text}`)) return { cand, reject: `Japanese-only version ("${jp}")`, noPad: false };
+  }
+
   // PS5 Digital listed (or titled) as the dearer Disc version: price it as Digital
   if (cat.id === "ps5" && cand.lane === "EXACT" && /disc/i.test(cand.model ?? "")) {
     const saysDisc = /\b(dis[ck] (edition|version|model|drive)|blu ?ray)\b/;
