@@ -84,6 +84,7 @@ const I = T.cleanIdeas([{ name: "Zelda Switch 2 console", q: "zelda switch 2 con
 is("ideas cleaned", I.map((x) => x.name), ["Zelda Switch 2 console"]);
 is("trend buy", T.trendVerdict(I[0], { p25: 540, matched: 12, sold_pm: 20 }).verdict, "buy"); is("trend no sales = watch", T.trendVerdict(I[0], { p25: 540, matched: 12, sold_pm: 1 }).verdict, "watch"); is("trend no", T.trendVerdict(I[0], { p25: 380, matched: 12, sold_pm: 50 }).verdict, "no");
 is("idea pattern", [new RegExp(T.ideaMatch(I[0])).test("nintendo switch 2 the legend of zelda edition"), new RegExp(T.ideaMatch(I[0])).test("nintendo switch oled zelda"), new RegExp(T.ideaNot(I[0])).test("zelda switch 2 case")], [true, false, true]);
+is("512 matches 512gb", new RegExp(T.ideaMatch({ must: ["steam deck", "512"] })).test("valve steam deck oled 512gb"), true);
 is("grade c worth less", T.matchGem(W, null, "Garmin Forerunner 970 Whitestone - Grade C")?.typical < T.matchGem(W, null, "Garmin Forerunner 970 Whitestone")?.typical, true);
 is("bare body worth less", [T.matchGem(W, null, "Used Nikon D3200 DSLR Camera Body")?.typical < T.matchGem(W, null, "Nikon D3200 with 18-55mm lens")?.typical], [true]);
 console.log(`${ok}/${ok + bad} gem tests passed (${day.length} searches a day)`); process.exit(bad ? 1 : 0);

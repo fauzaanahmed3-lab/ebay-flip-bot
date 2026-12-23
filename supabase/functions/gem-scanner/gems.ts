@@ -120,5 +120,5 @@ export function trendVerdict(i: Idea, s: Seen): { verdict: "buy" | "watch" | "no
   return { verdict: enough && s.p25 <= i.shop * 3 && profit >= want ? "buy" : s.matched >= 3 && profit > -0.12 * i.shop ? "watch" : "no", profit, buyMax: Math.floor(net - want) };
 }
 const esc = (w: string) => w.split("|").map((v) => v.trim()).filter(Boolean).map((v) => v.replace(/[.+]/g, "\\$&")).join("|");
-export const ideaMatch = (i: Idea) => "^" + i.must.map((w) => `(?=.*\\b(${esc(w)})\\b)`).join("");
+export const ideaMatch = (i: Idea) => "^" + i.must.map((w) => `(?=.*\\b(${esc(w)})(?![0-9]))`).join("");   // "512" must also match "512gb"
 export const ideaNot = (i: Idea) => `\\b(${[...i.not.map(esc), "case", "cover", "skin", "stand", "charger", "sticker", "compatible", "replacement", "used", "refurb\\w*", "poster"].join("|")})\\b`;
