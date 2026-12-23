@@ -1,0 +1,1226 @@
+[
+{
+"domain": "unmannedtechshop.co.uk",
+"name": "Unmanned Tech Shop",
+"category": "drones",
+"cond": "new"
+},
+{
+"domain": "keychron.uk",
+"name": "Keychron UK",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "thepihut.com",
+"name": "The Pi Hut",
+"category": "maker-electronics",
+"cond": "new"
+},
+{
+"domain": "kitronik.co.uk",
+"name": "Kitronik",
+"category": "maker-electronics",
+"cond": "new"
+},
+{
+"domain": "uk.pi-supply.com",
+"name": "Pi Supply",
+"category": "maker-electronics",
+"cond": "new"
+},
+{
+"domain": "droix.co.uk",
+"name": "DroiX",
+"category": "handheld-consoles",
+"cond": "new"
+},
+{
+"domain": "watercoolinguk.co.uk",
+"name": "Watercooling UK",
+"category": "pc-parts",
+"cond": "new"
+},
+{
+"domain": "bytestock.com",
+"name": "Bytestock",
+"category": "networking-servers",
+"cond": "mixed"
+},
+{
+"domain": "intelligentservers.co.uk",
+"name": "Intelligent Servers",
+"category": "networking-servers",
+"cond": "refurb"
+},
+{
+"domain": "opticswarehouse.co.uk",
+"name": "Optics Warehouse",
+"category": "optics",
+"cond": "mixed"
+},
+{
+"domain": "flyingtech.co.uk",
+"name": "FlyingTech",
+"category": "drones",
+"cond": "new"
+},
+{
+"domain": "essentialphoto.co.uk",
+"name": "Essential Photo & Video",
+"category": "video-lighting",
+"cond": "new"
+},
+{
+"domain": "shop.martinshifi.co.uk",
+"name": "Martins Hi-Fi",
+"category": "turntables",
+"cond": "mixed"
+},
+{
+"domain": "electricshop.com",
+"name": "Electricshop",
+"category": "home-cinema",
+"cond": "mixed"
+},
+{
+"domain": "bassjunkies.com",
+"name": "Bass Junkies",
+"category": "car-audio",
+"cond": "new"
+},
+{
+"domain": "caraudiocentre.co.uk",
+"name": "Car Audio Centre",
+"category": "car-audio",
+"cond": "mixed"
+},
+{
+"domain": "gentlemenofsalvage.co.uk",
+"name": "Gentlemen of Salvage",
+"category": "car-audio",
+"cond": "used"
+},
+{
+"domain": "hamradio.co.uk",
+"name": "ML&S Martin Lynch & Sons",
+"category": "ham-radio",
+"cond": "mixed"
+},
+{
+"domain": "shop.unigreenscheme.co.uk",
+"name": "UniGreenScheme",
+"category": "test-equipment",
+"cond": "used"
+},
+{
+"domain": "uk.xtool.com",
+"name": "xTool UK",
+"category": "laser-cutters",
+"cond": "mixed"
+},
+{
+"domain": "mechboards.co.uk",
+"name": "Mechboards",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "clarkesgolf.co.uk",
+"name": "Clarkes Golf",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "golfonline.co.uk",
+"name": "GolfOnline",
+"category": "golf-tech",
+"cond": "mixed"
+},
+{
+"domain": "andrewmorrisgolf.com",
+"name": "Andrew Morris Golf",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "golfbays.co.uk",
+"name": "GolfBays",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "affordablegolf.co.uk",
+"name": "Affordable Golf",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "ukgolfacademy.com",
+"name": "UK Golf Academy",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "condorcycles.com",
+"name": "Condor Cycles",
+"category": "cycling-tech",
+"cond": "new"
+},
+{
+"domain": "balfesbikes.co.uk",
+"name": "Balfe's Bikes",
+"category": "cycling-tech",
+"cond": "mixed"
+},
+{
+"domain": "force4.co.uk",
+"name": "Force 4 Chandlery",
+"category": "marine-electronics",
+"cond": "new"
+},
+{
+"domain": "thefishingoutlet.co.uk",
+"name": "The Fishing Outlet",
+"category": "fishing",
+"cond": "new"
+},
+{
+"domain": "regton.com",
+"name": "Regton",
+"category": "metal-detectors",
+"cond": "used"
+},
+{
+"domain": "shop-uk.bluettipower.com",
+"name": "Bluetti UK",
+"category": "power-stations",
+"cond": "mixed"
+},
+{
+"domain": "alchemistkeyboards.com",
+"name": "Alchemist Keyboards",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "customkeycaps.co.uk",
+"name": "Custom Keycaps UK",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "keyboardco.com",
+"name": "The Keyboard Company",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "mechbox.co.uk",
+"name": "Mechbox",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "mechmods.co.uk",
+"name": "MechMods UK",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "ozokeyboards.com",
+"name": "OZO Keyboards",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "prototypist.net",
+"name": "Proto[Typist]",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "serpentkeys.co.uk",
+"name": "SerpentKeys",
+"category": "keyboards",
+"cond": "new"
+},
+{
+"domain": "clumsygoat.co.uk",
+"name": "Clumsy Goat",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "9barista.com",
+"name": "9Barista",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "caffesociety.co.uk",
+"name": "Caffe Society",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "stafco.co.uk",
+"name": "Stafco",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "uk.loop-mobile.com",
+"name": "Loop Mobile UK",
+"category": "beauty-tech",
+"cond": "refurb"
+},
+{
+"domain": "airconcentre.co.uk",
+"name": "Aircon Centre",
+"category": "air-treatment",
+"cond": "mixed"
+},
+{
+"domain": "its.co.uk",
+"name": "ITS Tools",
+"category": "power-tools",
+"cond": "new"
+},
+{
+"domain": "datapowertools.co.uk",
+"name": "D&M Tools / Data Powertools",
+"category": "power-tools",
+"cond": "new"
+},
+{
+"domain": "justcarcare.co.uk",
+"name": "Just Car Care",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "in2detailing.co.uk",
+"name": "In2Detailing",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "goldlabelcarcare.co.uk",
+"name": "Gold Label Car Care",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "slimsdetailing.co.uk",
+"name": "Slim's Detailing",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "polishedbliss.co.uk",
+"name": "Polished Bliss",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "mycarcleaning.co.uk",
+"name": "My Car Cleaning",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "cleanandshiny.co.uk",
+"name": "Clean and Shiny",
+"category": "detailing",
+"cond": "new"
+},
+{
+"domain": "djmdirect.co.uk",
+"name": "DJM Direct",
+"category": "welding",
+"cond": "new"
+},
+{
+"domain": "expressweldcare.co.uk",
+"name": "Express Weldcare",
+"category": "welding",
+"cond": "new"
+},
+{
+"domain": "sitebox.ltd.uk",
+"name": "Sitebox",
+"category": "welding",
+"cond": "refurb"
+},
+{
+"domain": "soundgas.com",
+"name": "Soundgas",
+"category": "synths-pedals",
+"cond": "used"
+},
+{
+"domain": "musicstreet.co.uk",
+"name": "Music Street",
+"category": "synths-pedals",
+"cond": "mixed"
+},
+{
+"domain": "pmtonline.co.uk",
+"name": "PMT",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "dawkes.co.uk",
+"name": "Dawkes Music",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "themusiccellar.co.uk",
+"name": "The Music Cellar",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "goughanddavy.co.uk",
+"name": "Gough & Davy",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "trevorjonesltd.co.uk",
+"name": "Trevor Jones",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "eaglemusicshop.com",
+"name": "Eagle Music",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "earlymusicshop.com",
+"name": "Early Music Shop",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "10kused.com",
+"name": "10K Used Gear",
+"category": "stage-lighting",
+"cond": "used"
+},
+{
+"domain": "store.adlib.co.uk",
+"name": "Adlib Store",
+"category": "stage-lighting",
+"cond": "used"
+},
+{
+"domain": "thirstymeeples.co.uk",
+"name": "Thirsty Meeples",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "goblingaming.co.uk",
+"name": "Goblin Gaming",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "meeplescorner.co.uk",
+"name": "Meeples Corner",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "hoylesoxford.com",
+"name": "Hoyle's Games",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "footplate.co.uk",
+"name": "Footplate",
+"category": "model-railway",
+"cond": "used"
+},
+{
+"domain": "shop.pecorama.co.uk",
+"name": "Pecorama Shop",
+"category": "model-railway",
+"cond": "new"
+},
+{
+"domain": "clarkrailworks.com",
+"name": "Clark Railworks",
+"category": "model-railway",
+"cond": "used"
+},
+{
+"domain": "railsofsheffield.com",
+"name": "Rails of Sheffield",
+"category": "model-railway",
+"cond": "mixed"
+},
+{
+"domain": "themodelcentre.com",
+"name": "TMC",
+"category": "model-railway",
+"cond": "mixed"
+},
+{
+"domain": "hertsrcmodels.co.uk",
+"name": "Herts RC Models",
+"category": "rc",
+"cond": "new"
+},
+{
+"domain": "oxforddiecast.co.uk",
+"name": "Oxford Diecast",
+"category": "diecast",
+"cond": "new"
+},
+{
+"domain": "infinitycollectables.com",
+"name": "Infinity Collectables",
+"category": "action-figures",
+"cond": "new"
+},
+{
+"domain": "popsforsale.co.uk",
+"name": "Pops For Sale",
+"category": "action-figures",
+"cond": "new"
+},
+{
+"domain": "baby-boutique.uk",
+"name": "Baby Boutique",
+"category": "baby-tech",
+"cond": "mixed"
+},
+{
+"domain": "chelseababy.com",
+"name": "Chelsea Baby",
+"category": "baby-tech",
+"cond": "mixed"
+},
+{
+"domain": "hippychick.com",
+"name": "Hippychick",
+"category": "baby-tech",
+"cond": "mixed"
+},
+{
+"domain": "samueljohnston.com",
+"name": "Samuel Johnston",
+"category": "baby-tech",
+"cond": "mixed"
+},
+{
+"domain": "fitness-superstore.co.uk",
+"name": "Fitness Superstore",
+"category": "fitness",
+"cond": "mixed"
+},
+{
+"domain": "pureelectric.com",
+"name": "Pure Electric",
+"category": "e-mobility",
+"cond": "mixed"
+},
+{
+"domain": "uk.elegoo.com",
+"name": "Elegoo UK",
+"category": "3d-printers",
+"cond": "mixed"
+},
+{
+"domain": "uk.sennheiser-hearing.com",
+"name": "Sennheiser UK",
+"category": "headphones",
+"cond": "mixed"
+},
+{
+"domain": "uk.soundcore.com",
+"name": "soundcore UK",
+"category": "headphones",
+"cond": "mixed"
+},
+{
+"domain": "uk.roborock.com",
+"name": "Roborock UK",
+"category": "robot-vacuums",
+"cond": "new"
+},
+{
+"domain": "morphyrichards.co.uk",
+"name": "Morphy Richards",
+"category": "kitchen-appliances",
+"cond": "new"
+},
+{
+"domain": "gadcet.com",
+"name": "Gadcet",
+"category": "general-tech",
+"cond": "mixed"
+},
+{
+"domain": "shop.rmg.co.uk",
+"name": "Royal Museums Greenwich Shop",
+"category": "optics",
+"cond": "new"
+},
+{
+"domain": "rothervalleyoptics.co.uk",
+"name": "Rother Valley Optics",
+"category": "optics",
+"cond": "new"
+},
+{
+"domain": "smarthomesounds.co.uk",
+"name": "Smart Home Sounds",
+"category": "turntables",
+"cond": "new"
+},
+{
+"domain": "stoneaudio.co.uk",
+"name": "Stone Audio",
+"category": "turntables",
+"cond": "new"
+},
+{
+"domain": "audiolounge.co.uk",
+"name": "Audio Lounge",
+"category": "turntables",
+"cond": "new"
+},
+{
+"domain": "shop.roughtrade.com",
+"name": "Rough Trade",
+"category": "turntables",
+"cond": "new"
+},
+{
+"domain": "mcru.co.uk",
+"name": "MCRU",
+"category": "hifi",
+"cond": "mixed"
+},
+{
+"domain": "protrade.co.uk",
+"name": "Protrade",
+"category": "power-tools",
+"cond": "new"
+},
+{
+"domain": "lawson-his.co.uk",
+"name": "Lawson HIS",
+"category": "power-tools",
+"cond": "mixed"
+},
+{
+"domain": "warco.co.uk",
+"name": "Warco",
+"category": "garage-workshop",
+"cond": "mixed"
+},
+{
+"domain": "shop.pimoroni.com",
+"name": "Pimoroni",
+"category": "maker-electronics",
+"cond": "new"
+},
+{
+"domain": "coolcomponents.co.uk",
+"name": "Cool Components",
+"category": "maker-electronics",
+"cond": "new"
+},
+{
+"domain": "gtomega.co.uk",
+"name": "GT Omega",
+"category": "sim-racing",
+"cond": "new"
+},
+{
+"domain": "awd-it.co.uk",
+"name": "AWD-IT",
+"category": "pc-parts",
+"cond": "new"
+},
+{
+"domain": "tacklebox.co.uk",
+"name": "Tacklebox",
+"category": "fishing",
+"cond": "new"
+},
+{
+"domain": "lpmetaldetecting.com",
+"name": "LP Metal Detecting",
+"category": "metal-detectors",
+"cond": "new"
+},
+{
+"domain": "duchymetaldetectors.co.uk",
+"name": "Duchy Metal Detectors",
+"category": "metal-detectors",
+"cond": "new"
+},
+{
+"domain": "revivehairartists.co.uk",
+"name": "Revive Hair Artists",
+"category": "beauty-tech",
+"cond": "new"
+},
+{
+"domain": "salonsdirect.com",
+"name": "Salons Direct",
+"category": "beauty-tech",
+"cond": "new"
+},
+{
+"domain": "tjbeautyproducts.co.uk",
+"name": "TJ Beauty Products",
+"category": "beauty-tech",
+"cond": "new"
+},
+{
+"domain": "smart-secure.co.uk",
+"name": "Smart Secure",
+"category": "smart-home",
+"cond": "new"
+},
+{
+"domain": "comet.co.uk",
+"name": "Comet",
+"category": "smart-home",
+"cond": "new"
+},
+{
+"domain": "roadangelgroup.com",
+"name": "Road Angel",
+"category": "car-audio",
+"cond": "refurb"
+},
+{
+"domain": "stockmustgo.co.uk",
+"name": "Stock Must Go",
+"category": "general-tech",
+"cond": "mixed"
+},
+{
+"domain": "maplin.co.uk",
+"name": "Maplin",
+"category": "general-tech",
+"cond": "new"
+},
+{
+"domain": "incomgaming.co.uk",
+"name": "Incom Gaming",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "waylandgames.co.uk",
+"name": "Wayland Games",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "booghe.co.uk",
+"name": "Booghe",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "gigante.co.uk",
+"name": "Gigante",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "oeshop.co.uk",
+"name": "OE Shop",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "aircraftmodelstore.co.uk",
+"name": "Aircraft Model Store",
+"category": "models",
+"cond": "new"
+},
+{
+"domain": "scalemodelshop.co.uk",
+"name": "Scale Model Shop",
+"category": "models",
+"cond": "new"
+},
+{
+"domain": "rimmersmusic.co.uk",
+"name": "Rimmers Music",
+"category": "instruments",
+"cond": "mixed"
+},
+{
+"domain": "theespressoshop.com",
+"name": "The Espresso Shop",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "bellabarista.co.uk",
+"name": "Bella Barista",
+"category": "coffee",
+"cond": "mixed"
+},
+{
+"domain": "thegolfshoponline.co.uk",
+"name": "The Golf Shop Online",
+"category": "golf-tech",
+"cond": "new"
+},
+{
+"domain": "shop.cyclefit.co.uk",
+"name": "Cyclefit",
+"category": "cycling-tech",
+"cond": "mixed"
+},
+{
+"domain": "e-bikesdirect.co.uk",
+"name": "E-Bikes Direct",
+"category": "e-mobility",
+"cond": "mixed"
+},
+{
+"domain": "ribblecycles.co.uk",
+"name": "Ribble",
+"category": "e-mobility",
+"cond": "mixed"
+},
+{
+"domain": "voltbikes.co.uk",
+"name": "Volt",
+"category": "e-mobility",
+"cond": "mixed"
+},
+{
+"domain": "theelectricbikeshop.co.uk",
+"name": "The Electric Bike Shop",
+"category": "e-mobility",
+"cond": "mixed"
+},
+{
+"domain": "bresseruk.com",
+"name": "Bresser UK",
+"category": "optics",
+"cond": "mixed"
+},
+{
+"domain": "trakracer.co.uk",
+"name": "Trak Racer UK",
+"category": "sim-racing",
+"cond": "mixed"
+},
+{
+"domain": "wifi-stock.co.uk",
+"name": "WiFi Stock",
+"category": "networking-servers",
+"cond": "new"
+},
+{
+"domain": "netxl.com",
+"name": "NetXL",
+"category": "networking-servers",
+"cond": "new"
+},
+{
+"domain": "linitx.com",
+"name": "LinITX",
+"category": "networking-servers",
+"cond": "new"
+},
+{
+"domain": "msdist.co.uk",
+"name": "MS Distribution",
+"category": "networking-servers",
+"cond": "new"
+},
+{
+"domain": "incartec.co.uk",
+"name": "Incartec",
+"category": "car-audio",
+"cond": "new"
+},
+{
+"domain": "thesewingstudio.co.uk",
+"name": "The Sewing Studio",
+"category": "sewing-machines",
+"cond": "mixed"
+},
+{
+"domain": "backstitch.co.uk",
+"name": "Backstitch",
+"category": "sewing-machines",
+"cond": "mixed"
+},
+{
+"domain": "franknutt.co.uk",
+"name": "Frank Nutt",
+"category": "sewing-machines",
+"cond": "mixed"
+},
+{
+"domain": "gursewingmachines.com",
+"name": "GUR Sewing Machines",
+"category": "sewing-machines",
+"cond": "mixed"
+},
+{
+"domain": "cleanstore.co.uk",
+"name": "Cleanstore",
+"category": "vacuums",
+"cond": "mixed"
+},
+{
+"domain": "shop.balmersgm.com",
+"name": "Balmers GM",
+"category": "garden-machinery",
+"cond": "used"
+},
+{
+"domain": "ripongroundcare.com",
+"name": "Ripon Farm Groundcare",
+"category": "garden-machinery",
+"cond": "mixed"
+},
+{
+"domain": "bigjigstoys.co.uk",
+"name": "Bigjigs Toys",
+"category": "toys",
+"cond": "new"
+},
+{
+"domain": "mysmallworld.co.uk",
+"name": "My Small World",
+"category": "toys",
+"cond": "new"
+},
+{
+"domain": "own4less.co.uk",
+"name": "Own4Less",
+"category": "dj-equipment",
+"cond": "used"
+},
+{
+"domain": "studiocare.com",
+"name": "Studiocare",
+"category": "dj-equipment",
+"cond": "mixed"
+},
+{
+"domain": "jurawatches.co.uk",
+"name": "Jura Watches",
+"category": "watches",
+"cond": "new"
+},
+{
+"domain": "aolcookshop.co.uk",
+"name": "Art of Living Cookshop",
+"category": "kitchen-appliances",
+"cond": "new"
+},
+{
+"domain": "downtownstores.co.uk",
+"name": "Downtown Stores",
+"category": "kitchen-appliances",
+"cond": "new"
+},
+{
+"domain": "geraldgiles.co.uk",
+"name": "Gerald Giles",
+"category": "kitchen-appliances",
+"cond": "new"
+},
+{
+"domain": "applianceworldonline.com",
+"name": "Appliance World",
+"category": "kitchen-appliances",
+"cond": "new"
+},
+{
+"domain": "newquaycampingshop.com",
+"name": "Newquay Camping Shop",
+"category": "camping-power",
+"cond": "new"
+},
+{
+"domain": "ukcampingandleisure.co.uk",
+"name": "UK Camping and Leisure",
+"category": "camping-power",
+"cond": "new"
+},
+{
+"domain": "totalcool.co.uk",
+"name": "Totalcool",
+"category": "air-treatment",
+"cond": "new"
+},
+{
+"domain": "motocentral.co.uk",
+"name": "Moto Central",
+"category": "motorcycle-tech",
+"cond": "new"
+},
+{
+"domain": "charterhouse-aquatics.com",
+"name": "Charterhouse Aquatics",
+"category": "aquatics",
+"cond": "new"
+},
+{
+"domain": "warehouse-aquatics.co.uk",
+"name": "Warehouse Aquatics",
+"category": "aquatics",
+"cond": "new"
+},
+{
+"domain": "kustompcs.co.uk",
+"name": "Kustom PCs",
+"category": "pc-parts",
+"cond": "mixed"
+},
+{
+"domain": "swinnertoncycles.co.uk",
+"name": "Swinnerton Cycles",
+"category": "cycling-tech",
+"cond": "new"
+},
+{
+"domain": "biketart.com",
+"name": "Biketart",
+"category": "cycling-tech",
+"cond": "new"
+},
+{
+"domain": "westbrookcycles.co.uk",
+"name": "Westbrook Cycles",
+"category": "cycling-tech",
+"cond": "new"
+},
+{
+"domain": "wheelbase.co.uk",
+"name": "Wheelbase",
+"category": "cycling-tech",
+"cond": "new"
+},
+{
+"domain": "shop.evolutionpowertools.com",
+"name": "Evolution Power Tools",
+"category": "power-tools",
+"cond": "mixed"
+},
+{
+"domain": "kingsofficefurniture.co.uk",
+"name": "Kings Office Furniture",
+"category": "office-chairs",
+"cond": "used"
+},
+{
+"domain": "wellworking.co.uk",
+"name": "Wellworking",
+"category": "office-chairs",
+"cond": "mixed"
+},
+{
+"domain": "actionslotracing.co.uk",
+"name": "Action Slot Racing",
+"category": "slot-cars",
+"cond": "used"
+},
+{
+"domain": "gaugemasterretail.com",
+"name": "Gaugemaster Retail",
+"category": "model-railway",
+"cond": "mixed"
+},
+{
+"domain": "audioconcierge.co.uk",
+"name": "Audio Concierge",
+"category": "headphones",
+"cond": "new"
+},
+{
+"domain": "3dgbire.com",
+"name": "3DGBIRE",
+"category": "3d-printers",
+"cond": "new"
+},
+{
+"domain": "radio-shop.uk",
+"name": "Radio Shop UK",
+"category": "ham-radio",
+"cond": "new"
+},
+{
+"domain": "moonrakeronline.com",
+"name": "Moonraker",
+"category": "ham-radio",
+"cond": "new"
+},
+{
+"domain": "todbermanor.co.uk",
+"name": "Todber Manor Tackle",
+"category": "fishing",
+"cond": "new"
+},
+{
+"domain": "tackleuk.co.uk",
+"name": "Tackle UK",
+"category": "fishing",
+"cond": "new"
+},
+{
+"domain": "total-fishing-tackle.com",
+"name": "Total Fishing Tackle",
+"category": "fishing",
+"cond": "new"
+},
+{
+"domain": "uk.neewer.com",
+"name": "Neewer UK",
+"category": "video-lighting",
+"cond": "new"
+},
+{
+"domain": "icandyworld.com",
+"name": "iCandy",
+"category": "baby-tech",
+"cond": "new"
+},
+{
+"domain": "thenurserystore.com",
+"name": "The Nursery Store",
+"category": "baby-tech",
+"cond": "new"
+},
+{
+"domain": "ukstore.hermanmiller.com",
+"name": "Herman Miller UK",
+"category": "office-chairs",
+"cond": "new"
+},
+{
+"domain": "swoptics.co.uk",
+"name": "South West Optics",
+"category": "optics",
+"cond": "new"
+},
+{
+"domain": "scottcountry.co.uk",
+"name": "Scott Country",
+"category": "optics",
+"cond": "new"
+},
+{
+"domain": "spycameracctv.com",
+"name": "SpyCameraCCTV",
+"category": "trail-cameras",
+"cond": "mixed"
+},
+{
+"domain": "naturespy.org",
+"name": "NatureSpy",
+"category": "trail-cameras",
+"cond": "mixed"
+},
+{
+"domain": "securitytec.connectec.uk",
+"name": "Securitytec",
+"category": "trail-cameras",
+"cond": "used"
+},
+{
+"domain": "shop.weldmet.co.uk",
+"name": "Weldmet",
+"category": "welding",
+"cond": "new"
+},
+{
+"domain": "hfweldingsupplies.co.uk",
+"name": "HF Welding Supplies",
+"category": "welding",
+"cond": "new"
+},
+{
+"domain": "towntools.co.uk",
+"name": "Town Tools",
+"category": "garage-workshop",
+"cond": "new"
+},
+{
+"domain": "toolstoday.co.uk",
+"name": "Tools Today",
+"category": "garage-workshop",
+"cond": "new"
+},
+{
+"domain": "absolutemusic.co.uk",
+"name": "Absolute Music",
+"category": "instruments",
+"cond": "new"
+},
+{
+"domain": "drumshack.co.uk",
+"name": "Drumshack",
+"category": "instruments",
+"cond": "new"
+},
+{
+"domain": "gameslore.com",
+"name": "Gameslore",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "zatu.com",
+"name": "Zatu Games",
+"category": "board-games",
+"cond": "new"
+},
+{
+"domain": "uk.baseus.com",
+"name": "Baseus UK",
+"category": "general-tech",
+"cond": "new"
+},
+{
+"domain": "uk.ugreen.com",
+"name": "Ugreen UK",
+"category": "networking-servers",
+"cond": "new"
+},
+{
+"domain": "progreen.co.uk",
+"name": "Progreen",
+"category": "garden-machinery",
+"cond": "new"
+},
+{
+"domain": "hdewcameras.co.uk",
+"name": "HDEW Cameras",
+"category": "cameras",
+"cond": "mixed"
+},
+{
+"domain": "modelhelicopters.co.uk",
+"name": "Model Helicopters",
+"category": "rc",
+"cond": "new"
+}
+]
