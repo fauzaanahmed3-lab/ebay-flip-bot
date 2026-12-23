@@ -18,7 +18,7 @@ export function robotsAllows(robots: string, path: string): boolean {
 export const GOOD_COLLECTION = /(^|[^a-z])(used|second-?hand|pre-?owned|pre-?loved|refurb\w*|renewed|clearance|outlet|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open-?box|sale|bargains?|last-chance|end-of-line|graded|seconds)([^a-z]|$)/i;
 export const BAD_COLLECTION = /gift|for-sale-by|wholesale|t-?shirt|clothing|merch|accessor/i;
 export type Item = { id: string; title: string; price: number; url: string; img?: string; text: string; used: boolean; was?: number };
-const strip = (h: string) => String(h ?? "").slice(0, 6000).replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const strip = (h: string) => String(h ?? "").slice(0, 6000).replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&quot;/g, '"').replace(/&[lr]squo;/g, "'").replace(/&[nm]dash;/g, "-").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const USED = /\b(used|second ?hand|pre-?owned|pre-?loved|refurb\w*|renewed|grade [abc]|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open ?box|graded|mint|excellent condition|good condition|(very )?good|excellent|like new|fair|(gold|silver|bronze) grade|vintage)\b/i;
 export function fromShopify(domain: string, products: Any[], hint = ""): Item[] {
   const out: Item[] = [];
@@ -26,7 +26,7 @@ export function fromShopify(domain: string, products: Any[], hint = ""): Item[] 
     const base = `${p.title ?? ""}`, tags = Array.isArray(p.tags) ? p.tags.join(" ") : String(p.tags ?? "");
     for (const v of p.variants ?? []) {
       if (v.available === false) continue;
-      const vt = v.title && v.title !== "Default Title" ? ` ${v.title}` : "", title = (base + vt).slice(0, 220), price = Number(v.price ?? 0);
+      const vt = v.title && v.title !== "Default Title" ? ` ${v.title}` : "", title = strip(base + vt).slice(0, 220), price = Number(v.price ?? 0);
       if (!(price > 0)) continue;
       out.push({ id: `${domain}:${v.id}`, title, price, url: `https://${domain}/products/${p.handle}${vt ? `?variant=${v.id}` : ""}`, img: p.images?.[0]?.src, text: "", used: USED.test(`${title} ${tags} ${p.product_type ?? ""} ${hint}`) });
       (out[out.length - 1] as Any).raw = p.body_html; const was = Number(v.compare_at_price ?? 0); if (was > price) out[out.length - 1].was = was;

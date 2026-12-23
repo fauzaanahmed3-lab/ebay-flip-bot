@@ -80,4 +80,9 @@ is("no artifacts is fine", !!tc("Fully tested, no artifacts, runs great. Fans sp
 is("no display", !!tc("Selling as gives no display output"), true);
 is("due at minute 0", T.due(T.SWEEPS, 12, 0, false).map((x) => x.id), ["gpu"]);
 const day = []; for (let h = 0; h < 24; h++) for (let i = 0; i < 60; i++) day.push(...T.due(T.SWEEPS, h, i, false)); is("under 1100 searches a day", day.length < 1100, true);
+const I = T.cleanIdeas([{ name: "Zelda Switch 2 console", q: "zelda switch 2 console", must: ["zelda", "switch 2"], not: ["case"], shop: 435, why: "sold out" }, { name: "Pokémon box", q: "pokemon etb", must: ["pokemon"], shop: 50 }, { name: "x", q: "ab", must: [], shop: 5 }]);
+is("ideas cleaned", I.map((x) => x.name), ["Zelda Switch 2 console"]);
+is("trend buy", T.trendVerdict(I[0], { p25: 540, matched: 12, sold_pm: 20 }).verdict, "buy"); is("trend no sales = watch", T.trendVerdict(I[0], { p25: 540, matched: 12, sold_pm: 1 }).verdict, "watch"); is("trend no", T.trendVerdict(I[0], { p25: 380, matched: 12, sold_pm: 50 }).verdict, "no");
+is("idea pattern", [new RegExp(T.ideaMatch(I[0])).test("nintendo switch 2 the legend of zelda edition"), new RegExp(T.ideaMatch(I[0])).test("nintendo switch oled zelda"), new RegExp(T.ideaNot(I[0])).test("zelda switch 2 case")], [true, false, true]);
+is("bare body worth less", [T.matchGem(W, null, "Used Nikon D3200 DSLR Camera Body")?.typical < T.matchGem(W, null, "Nikon D3200 with 18-55mm lens")?.typical], [true]);
 console.log(`${ok}/${ok + bad} gem tests passed (${day.length} searches a day)`); process.exit(bad ? 1 : 0);

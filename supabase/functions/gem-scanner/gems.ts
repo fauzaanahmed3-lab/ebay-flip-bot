@@ -12,10 +12,12 @@ const JUNK = /\b(faulty|spares?|repairs?|broken|not working|untested|for parts|p
 const ACCESSORY = /\b(batter(y|ies)|chargers?|cases?|covers?|straps?|mounts?|cables?|leads?|grips?|protectors?|skins?|adapters?|adaptors?|holders?|stands?|hoods?|bags?|docks?|parts?|kits?|screens?|glass|bands?|filters?|housings?|shells?|buttons?|fans?|stickers?|decals?|manuals?|remotes?|power suppl(y|ies)|psu|caddy|brackets?) (for|fits?|compatible|to fit)\b/;
 const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output|post(ing)?)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|charger|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter|charger)\b`;
 
+const RX = new Map<string, RegExp>();
+export const rx = (src: string) => { let r = RX.get(src); if (!r) RX.set(src, r = new RegExp(src)); return r; };   // compiling hundreds of patterns per title was eating the CPU limit
 export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
   if (JUNK.test(t) || ACCESSORY.test(t)) return null;
-  for (const g of gems) if ((sweep === null || g.sweep === sweep) && new RegExp(g.match).test(t) && !(g.not_match && new RegExp(g.not_match).test(t))) return bodyOnly(g, t);
+  for (const g of gems) if ((sweep === null || g.sweep === sweep) && rx(g.match).test(t) && !(g.not_match && rx(g.not_match).test(t))) return bodyOnly(g, t);
   return null;
 }
 // starter DSLRs nearly always sell WITH the kit lens, so a bare body is worth about a quarter less
@@ -96,3 +98,24 @@ export const SWEEPS: Sweep[] = [
 // automatic price tracking: how today's asking prices compare with the day we checked real sold prices
 export const quantile = (a: number[], f: number) => a.length ? a[Math.min(a.length - 1, Math.floor(f * (a.length - 1)))] : 0;
 export const clampAdj = (now: number, base: number) => Math.round(Math.min(1.12, Math.max(0.75, now / base)) * 1000) / 1000;
+
+// ---- trend finder: AI ideas -> eBay facts -> verdict ----
+export type Idea = { name: string; q: string; must: string[]; not: string[]; shop: number; why: string };
+const word = (w: Any) => String(w ?? "").toLowerCase().replace(/[^a-z0-9 .+|]/g, " ").replace(/\s+/g, " ").trim();
+const BANNED = /pok[eé]mon|\btcg\b|trading card|ticket|gift ?card|perfume sample|trainers?\b|sneaker|hoodie|t-?shirt|vape|knife|alcohol|whisk(e)?y|betting|subscription/i;
+export function cleanIdeas(raw: Any): Idea[] {
+  const out: Idea[] = [];
+  for (const x of Array.isArray(raw) ? raw : raw?.items ?? []) {
+    const i: Idea = { name: String(x?.name ?? "").slice(0, 80), q: word(x?.q).replace(/\|/g, " ").slice(0, 60), must: (x?.must ?? []).map(word).filter((w: string) => w.length > 1).slice(0, 4), not: (x?.not ?? []).map(word).filter((w: string) => w.length > 2).slice(0, 8), shop: Number(x?.shop ?? 0), why: String(x?.why ?? "").slice(0, 140) };
+    if (i.name && i.q.length > 3 && i.must.length && i.shop >= 15 && i.shop <= 900 && !BANNED.test(`${i.name} ${i.q}`)) out.push(i);
+  }
+  return out.slice(0, 8);
+}
+export type Seen = { p25: number; matched: number; sold_pm: number };
+export function trendVerdict(i: Idea, s: Seen): { verdict: "buy" | "watch" | "no"; profit: number; buyMax: number } {
+  const post = i.shop >= 300 ? 12 : i.shop >= 80 ? 7 : 4, net = L.netSale(s.p25) - post - 1, profit = Math.round(net - i.shop), want = Math.max(15, i.shop * 0.1), enough = s.matched >= 4 && s.sold_pm >= 4;
+  return { verdict: enough && s.p25 <= i.shop * 3 && profit >= want ? "buy" : s.matched >= 3 && profit > -0.12 * i.shop ? "watch" : "no", profit, buyMax: Math.floor(net - want) };
+}
+const esc = (w: string) => w.split("|").map((v) => v.trim()).filter(Boolean).map((v) => v.replace(/[.+]/g, "\\$&")).join("|");
+export const ideaMatch = (i: Idea) => "^" + i.must.map((w) => `(?=.*\\b(${esc(w)})\\b)`).join("");
+export const ideaNot = (i: Idea) => `\\b(${[...i.not.map(esc), "case", "cover", "skin", "stand", "charger", "sticker", "compatible", "replacement", "used", "refurb\\w*", "poster"].join("|")})\\b`;

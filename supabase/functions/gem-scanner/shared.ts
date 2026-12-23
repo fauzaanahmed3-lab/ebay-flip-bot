@@ -26,3 +26,18 @@ export async function post(ch: string, payload: unknown, log: string[]): Promise
   }
   return null;
 }
+
+// free-form question to Gemini, with Google Search switched on when the free plan allows it
+export async function askTrends(prompt: string, bump: (k: string) => void, log: string[]): Promise<{ json: Any; searched: boolean; model: string } | null> {
+  for (const [model, search] of [["gemini-3.5-flash-lite", true], ["gemini-3.1-flash-lite", true], ["gemini-2.5-flash", true], ["gemini-3.5-flash-lite", false], ["gemini-3.1-flash-lite", false]] as [string, boolean][]) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": GEMINI(), "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], ...(search ? { tools: [{ google_search: {} }] } : {}), generationConfig: { temperature: 0.2, maxOutputTokens: 5000, ...(search ? {} : { responseMimeType: "application/json" }) } }), signal: AbortSignal.timeout(45000) });
+      if (!r.ok) { log.push(`${model}${search ? "+search" : ""}: HTTP ${r.status}`); await r.body?.cancel(); continue; }
+      bump(model); const c = (await r.json()).candidates?.[0], t = (c?.content?.parts ?? []).filter((x: Any) => !x.thought).map((x: Any) => x.text ?? "").join("");
+      const a = t.indexOf("["), b = t.lastIndexOf("]"); if (a < 0 || b < a) { log.push(`${model}: no list`); continue; }
+      return { json: JSON.parse(t.slice(a, b + 1)), searched: !!c?.groundingMetadata?.webSearchQueries?.length, model };
+    } catch (e) { log.push(`${model}: ${(e as Error).message.slice(0, 80)}`); }
+  }
+  return null;
+}

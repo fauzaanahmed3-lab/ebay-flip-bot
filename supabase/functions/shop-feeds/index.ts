@@ -1,10 +1,10 @@
 // Shop feeds: reads the PUBLIC product feeds that small UK shops publish (Shopify /products.json, WooCommerce store API) and
 // compares every price with our two watch lists (used tech = gem_watch, sealed/new = restock_watch).
-// Polite on purpose: robots.txt is checked first and respected, each shop is read about every 3 hours, a few pages at most, honest user agent.
-// Modes: run (default, pg_cron every minute, 3 shops a time) · probe (owner key, POST {shops:[{domain,name,category}]}) · dry&domain=x · health
+// Polite on purpose: robots.txt is checked first and respected, each shop is read about every 4 hours, a few pages at most, honest user agent.
+// Modes: run (default, pg_cron every 2 minutes, 2 shops a time) · probe (owner key, POST {shops:[{domain,name,category}]}) · dry&domain=x · health
 // deno-lint-ignore-file no-explicit-any
 import * as L from "../ebay-scanner/logic.ts";
-import { Gem, matchGem, RULES, textCheck } from "../gem-scanner/gems.ts";
+import { Gem, matchGem, RULES, rx, textCheck } from "../gem-scanner/gems.ts";
 import { askAi, post } from "../gem-scanner/shared.ts";
 import { BAD_COLLECTION, changes, fromShopify, fromWoo, GAME_ONLY, GOOD_COLLECTION, Item, itemText, NEVER, robotsAllows } from "./feeds.ts";
 type Any = any;
@@ -76,7 +76,7 @@ function judge(i: Item, gems: Gem[], watch: Any[]): Hit | null {
   if (!i.used) {
     const t = L.norm(i.title).replace(/-/g, " ");
     for (const w of watch) {
-      if (!new RegExp(w.match).test(t) || (w.not_match && new RegExp(w.not_match).test(t))) continue;
+      if (!rx(w.match).test(t) || (w.not_match && rx(w.not_match).test(t))) continue;
       const profit = Math.round(L.netSale(Number(w.resale)) - Number(w.post) - 1 - cost);
       return cost >= Number(w.rrp) * 0.5 && profit >= Number(w.min_profit ?? 15) && (!w.buy_max || cost <= Number(w.buy_max) + 5) ? { i, kind: "stock", name: w.name, sells: Number(w.resale), profit, w } : null;
     }
@@ -102,10 +102,12 @@ Deno.serve(async (req) => {
       return Response.json({ mode, ok: rows.filter((r) => r.active).length, rows: rows.map((r) => `${r.domain}: ${r.active ? `${r.platform} ${r.products ?? "?"} [${r.collections}]` : r.note}`) });
     }
     const dry = mode === "dry", one = u.searchParams.get("domain");
-    const due = await sb(`shop_feeds?select=*&active=eq.true${one ? `&domain=eq.${one}` : `&or=(last_at.is.null,last_at.lt.${new Date(Date.now() - 3 * 3600e3).toISOString()})`}&order=last_at.asc.nullsfirst&limit=3`) ?? [];
+    const due = await sb(`shop_feeds?select=*&active=eq.true${one ? `&domain=eq.${one}` : `&or=(last_at.is.null,last_at.lt.${new Date(Date.now() - 4 * 3600e3).toISOString()})`}&order=last_at.asc.nullsfirst&limit=2`) ?? [];
     if (!due.length) return Response.json({ skipped: "no shop due" });
+    // claim them first: if a huge shop runs out of CPU, the next run moves on instead of getting stuck on it (10 failures in a row = switched off)
+    if (!dry) await Promise.all(due.map((s: Any) => sb(`shop_feeds?domain=eq.${s.domain}`, { method: "PATCH", body: JSON.stringify({ last_at: new Date().toISOString(), fails: (s.fails ?? 0) + 1, ...((s.fails ?? 0) >= 9 ? { active: false, note: "10 failures in a row" } : {}) }) })));
     const adj = (r: Any, k: string) => ({ ...r, [k]: Math.round(Number(r[k]) * Number(r.adj ?? 1)) });
-    const [g0, w0, st0] = await Promise.all([sb("gem_watch?select=*&active=eq.true&order=sort.asc"), sb("restock_watch?select=*&active=eq.true&order=sort.asc"), sb("bot_state?select=key,value&key=in.(engine_channels,ping_roles,feeds_config)")]);
+    const [g0, w0, st0] = await Promise.all([sb("gem_watch?select=id,name,match,not_match,typical,post,min_profit,note,sold_query,sweep,adj&active=eq.true&order=sort.asc"), sb("restock_watch?select=id,name,match,not_match,rrp,resale,post,min_profit,buy_max,note,sold_query,kind,adj&active=eq.true&order=sort.asc"), sb("bot_state?select=key,value&key=in.(engine_channels,ping_roles,feeds_config)")]);
     const gems = (g0 ?? []).map((g: Any) => adj(g, "typical")), watch = (w0 ?? []).map((w: Any) => adj(w, "resale")), st = Object.fromEntries((st0 ?? []).map((r: Any) => [r.key, r.value]));
     if (JSON.parse(st.feeds_config ?? "{}").on === false && !dry) return Response.json({ skipped: "switched off" });
     const CH = JSON.parse(st.engine_channels ?? "{}"), ROLE = JSON.parse(st.ping_roles ?? "{}"), out: Any[] = [];
