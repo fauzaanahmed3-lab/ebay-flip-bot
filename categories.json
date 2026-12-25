@@ -611,7 +611,8 @@
       "must_have": "\\bswitch\\b",
       "prices_checked": "2026-12-23",
       "must_not": "\\b(oled|lite)\\b|\\bswitch ?1\\b|\\bv2\\b|\\bhac-?00[12]\\b|\\b32 ?gb\\b",
-      "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))"
+      "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))",
+      "safety_net": 270
     },
     {
       "id": "osmo3",
@@ -751,7 +752,8 @@
       "fast_every_min": 3,
       "must_have": "\\b(ps ?5|playstation)\\b",
       "must_not": "\\b(ps ?[1-4]|playstation ?[1-4]|ps ?one|psp|vita|ps ?vr2?)\\b",
-      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b"
+      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b",
+      "safety_net": 360
     },
     {
       "id": "xboxsx",
@@ -839,7 +841,8 @@
       },
       "must_have": "\\bxbox\\b",
       "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
-      "must_not_unless": "\\bseries ?[xs]\\b"
+      "must_not_unless": "\\bseries ?[xs]\\b",
+      "safety_net": 390
     },
     {
       "id": "xboxss",
@@ -926,7 +929,8 @@
       "needs_controller": true,
       "must_have": "\\bxbox\\b",
       "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
-      "must_not_unless": "\\bseries ?[xs]\\b"
+      "must_not_unless": "\\bseries ?[xs]\\b",
+      "safety_net": 260
     },
     {
       "id": "ps5pro",
@@ -1004,7 +1008,8 @@
       "prices_note": "Re-checked 23 Dec 2026: used sold median £823 + post (56 sales in 8 days), top 15% ~£895; new in shops £789.99 when in stock.",
       "must_have": "^(?=.*\\b(ps ?5|playstation)\\b)(?=.*\\bpro\\b)",
       "must_not": "\\b(ps ?[1-4]|playstation ?[1-4]|ps ?one|psp|vita|ps ?vr2?)\\b",
-      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b"
+      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b",
+      "safety_net": 570
     }
   ],
   "phone_rules": {
@@ -1098,6 +1103,48 @@
       "price_max": 912,
       "every_min": 1,
       "limit": 200
+    },
+    {
+      "id": "outlets",
+      "label": "UK outlet and refurb shops on eBay (they reuse old listings when they restock, so newest-first never shows them)",
+      "category_ids": "139971",
+      "sellers": [
+        "currys_clearance",
+        "argos",
+        "musicmagpie",
+        "tesco_outlet",
+        "ao-outlet",
+        "laptopoutletdirect",
+        "buyitdirectdiscounts",
+        "hughes_clearance_outlet",
+        "cheapest_electrical",
+        "tabretail",
+        "rebxshop",
+        "idoodirect",
+        "itstor",
+        "outlet-returns.shop",
+        "primepickwarehouse",
+        "red-rock-uk",
+        "loop_mobile",
+        "thebigphonestore",
+        "handtec",
+        "envirofone",
+        "tech4cash-ltd",
+        "final-boss-gaming",
+        "sonystoreonline"
+      ],
+      "cats": [
+        "ps5pro",
+        "ps5",
+        "xboxsx",
+        "xboxss",
+        "switch2",
+        "steamdeck"
+      ],
+      "price_min": 150,
+      "price_max": 760,
+      "every_min": 10,
+      "limit": 200
     }
   ],
   "ai_screen_models": [
@@ -1142,5 +1189,6 @@
   "restock_note": "Prices re-checked 23 Dec 2026 (sold listings, last 8 days). They fell ~8% since 1 Dec; check again after New Year.",
   "quiet_below": {
     "xboxss": 80
-  }
+  },
+  "safety_net_note": "Envirofone 'up to' prices read on 25 Dec 2026 from envirofone.com/en-gb/sell-my-console. Refresh with the console prices."
 }

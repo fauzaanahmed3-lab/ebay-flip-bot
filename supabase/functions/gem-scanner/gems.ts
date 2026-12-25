@@ -3,7 +3,7 @@
 import * as L from "../ebay-scanner/logic.ts";
 import { FAULT, found, PHOTO } from "../ebay-scanner/guards.ts";
 type Any = any;
-export type Gem = { id: string; name: string; sweep: string; match: string; not_match: string | null; typical: number; post: number; min_profit: number; note: string | null; sold_query: string | null; checked_at: string; adj?: number | null };
+export type Gem = { id: string; name: string; sweep: string; match: string; not_match: string | null; typical: number; post: number; min_profit: number; note: string | null; sold_query: string | null; checked_at: string; adj?: number | null; price_src?: string | null };
 
 export const RULES = { maxBuy: 500, minFeedback: 5, minPct: 97, minRoi: 0.12, tooCheap: 0.42, offerFrom: 0.88, pingFreshMin: 180, maxAgeDays: 21 };
 // never the item itself, or not working (on top of each gem's own not_match)
@@ -19,8 +19,8 @@ export const rx = (src: string) => { let r = RX.get(src); if (!r) RX.set(src, r 
 export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
   if (JUNK.test(t) || ACCESSORY.test(t)) return null;
-  const bare = t.replace(EXTRA, " ");
-  for (const g of gems) if ((sweep === null || g.sweep === sweep) && rx(g.match).test(t) && !(g.not_match && rx(g.not_match).test(bare))) return bodyOnly(g, t);
+  let bare: string | null = null;                             // worked out only when a product matches: it costs CPU
+  for (const g of gems) if ((sweep === null || g.sweep === sweep) && rx(g.match).test(t) && !(g.not_match && rx(g.not_match).test(bare ??= t.replace(EXTRA, " ")))) return bodyOnly(g, t);
   return null;
 }
 // starter DSLRs nearly always sell WITH the kit lens, so a bare body is worth about a quarter less
@@ -32,7 +32,7 @@ export function bodyOnly(g: Gem, t: string): Gem {
 }
 export type Priced = { verdict: "deal" | "offer" | null; why: string; allIn: number; ship: number; collection: boolean; profit: number; offer: number | null };
 export function priceGem(g: Gem, item: Any, anyAge = false): Priced {
-  const price = Number(item.price?.value ?? 0), so = item.shippingOptions ?? [];
+  const price = Number(item.price?.value ?? 0) - Number(item.couponOff ?? 0), so = item.shippingOptions ?? [];   // couponOff = an eBay code that works for everybody
   const known = so.length && so[0].shippingCost, ship = known ? Number(so[0].shippingCost.value) || 0 : 0;
   const collection = !known, allIn = L.r2(price + ship);
   const net = L.netSale(Number(g.typical)) - Number(g.post) - 1;
@@ -64,7 +64,8 @@ export function maxBid(g: Gem, ship: number): number {
 }
 export function sellerOk(item: Any): boolean {
   const s = item.seller ?? {};
-  return (parseInt(s.feedbackScore ?? 0, 10) || 0) >= RULES.minFeedback && (Number(s.feedbackPercentage ?? 0) || 0) >= RULES.minPct;
+  const n = parseInt(s.feedbackScore ?? 0, 10) || 0, pct = Number(s.feedbackPercentage ?? 0) || 0;
+  return (n >= RULES.minFeedback && pct >= RULES.minPct) || (n >= 10 && pct === 0);      // 0% with feedback = nobody rated them in the last year, not a bad seller
 }
 // checks on the full listing text; a string = reject reason
 export function textCheck(details: Any): string | null {
@@ -88,11 +89,18 @@ export function due(sweeps: Sweep[], hour: number, minute: number, fast: boolean
 }
 export type Sweep = { id: string; q?: string; cat?: string; lo: number; hi: number; every: number; night: number; fast: number; at: number };
 export const SWEEPS: Sweep[] = [
-  { id: "gpu", cat: "27386", lo: 70, hi: 500, every: 4, night: 10, fast: 1, at: 0 },
-  { id: "mix1", q: "(ddj flx4, ddj 400, ddj flx6, sonos beam, sonos arc, sonos sub mini)", lo: 70, hi: 480, every: 10, night: 0, fast: 3, at: 1 },
-  { id: "mix2", q: "(mac mini m1, mac mini m2, mac mini m4, psvr2, playstation vr2, sage barista)", lo: 90, hi: 500, every: 10, night: 0, fast: 3, at: 5 },
-  { id: "ram", cat: "170083", lo: 60, hi: 320, every: 15, night: 0, fast: 5, at: 7 },
-  { id: "ssd", cat: "175669", lo: 80, hi: 320, every: 15, night: 0, fast: 5, at: 14 },
+  { id: "gpu", cat: "27386", lo: 70, hi: 500, every: 6, night: 15, fast: 1, at: 0 },
+  { id: "mix1", q: "(ddj flx4, ddj 400, ddj flx6, sonos beam, sonos arc, sonos sub mini)", lo: 70, hi: 480, every: 20, night: 0, fast: 3, at: 1 },
+  { id: "mix2", q: "(mac mini m1, mac mini m2, mac mini m4, psvr2, playstation vr2, sage barista)", lo: 90, hi: 500, every: 20, night: 0, fast: 3, at: 5 },
+  // 25 Dec 2026: more kinds of tech with lots of ordinary sellers (one eBay category per search)
+  { id: "phone", cat: "9355", lo: 120, hi: 500, every: 10, night: 0, fast: 2, at: 4 },
+  { id: "laptop", cat: "175672", lo: 100, hi: 500, every: 20, night: 0, fast: 5, at: 8 },
+  { id: "watch", cat: "178893", lo: 80, hi: 460, every: 20, night: 0, fast: 5, at: 11 },
+  { id: "tablet", cat: "171485", lo: 100, hi: 500, every: 30, night: 0, fast: 12, at: 24 },
+  { id: "desktop", cat: "171957", lo: 200, hi: 500, every: 30, night: 0, fast: 12, at: 28 },
+  { id: "mix3", q: "(mpc one, digitakt, helix lt, sonos five, ipod classic, dyson v15, mlm2pro, ray-ban meta gen 2)", lo: 60, hi: 500, every: 30, night: 0, fast: 12, at: 16 },
+  { id: "ram", cat: "170083", lo: 60, hi: 320, every: 30, night: 0, fast: 5, at: 7 },
+  { id: "ssd", cat: "182085", lo: 80, hi: 320, every: 30, night: 0, fast: 5, at: 14 },
   // slower sellers: every half hour in the day (every 12 min once eBay raises the limit)
   { id: "retro", cat: "139971", lo: 40, hi: 260, every: 30, night: 0, fast: 12, at: 2 },
   { id: "cams", cat: "31388", lo: 90, hi: 480, every: 30, night: 0, fast: 12, at: 3 },
@@ -103,7 +111,6 @@ export const SWEEPS: Sweep[] = [
   { id: "garmin", q: "(garmin fenix, garmin epix, garmin forerunner, garmin edge, garmin venu)", lo: 50, hi: 420, every: 30, night: 0, fast: 12, at: 17 },
   { id: "action", q: "(dji mini, dji osmo, dji air, dji neo, dji rc, gopro hero, insta360)", lo: 70, hi: 480, every: 30, night: 0, fast: 12, at: 18 },
   { id: "maker", q: "(remarkable 2, kindle scribe, bambu lab, ds920, ds218, m720q, m920q, latitude 5420)", lo: 60, hi: 380, every: 30, night: 0, fast: 12, at: 21 },
-  { id: "apple", q: "(macbook air, macbook pro 16, ipad mini, ipad 10th, ipad air)", lo: 110, hi: 480, every: 30, night: 0, fast: 12, at: 23 },
   { id: "music", q: "(sp-404, mc-101, apollo twin, novation circuit, yamaha reface, scarlett 18i20, beatstep pro)", lo: 70, hi: 400, every: 30, night: 0, fast: 12, at: 26 },
   { id: "hifi", q: "(denon avr, marantz pm6007, at-lp120, sonos port, bowers px8, 1000xm6, quietcomfort ultra)", lo: 70, hi: 320, every: 30, night: 0, fast: 12, at: 29 },
 ];

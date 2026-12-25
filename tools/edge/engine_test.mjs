@@ -121,6 +121,9 @@ globalThis.fetch = async () => new Response(JSON.stringify(seq.shift()));
 seq = [avail(0, 1), avail(3, 4), avail(12, 9)]; is("adds up the sold counters", await T.soldCount("t", ["1", "2", "3"]), 15);
 seq = [avail(0, 5), avail(0, 3), avail(0, 1)]; is("two stockists, no sales", await T.soldCount("t", ["1", "2", "3"]), 0);
 seq = [avail(0, 1), avail(0, 1)]; is("single items tell nothing", await T.soldCount("t", ["1", "2"]), null);
+const eb = (t, p) => T.isMoney(D(t, p, { merchant: "eBay", category: "Other" }));
+for (const [t, p] of [["Ebay 10% off selected sellers", null], ["10% off Selected Sellers W/Code - Max. Discount £75 (Select from 2600+ Sellers)", 10], ["10%off Selected Sellers ebay w/code - Max. Discount £75 (Select from 1500+ sellers)", 10], ["£15 off £100 / £30 off £200 / £50 off £400 / £70 off £650 / £100 off £1000 w/ code selected esllers - refurbished items", 15], ["15% off when you spend £20 or more w/code", 20], ["20% Off Selected Sellers - £9.99 Min Spend, £75 Max Discount - watchu2, carworld UK &1500+ Sellers", 20], ["£5 off £20 / £10 off £50 / £25 off £150 / £50 off £350 / £75 off £750 w/ code (selected sellers)", 5]]) is(`eBay code: ${t.slice(0, 40)}`, eb(t, p), true);
+for (const [t, p] of [["Enjoy 15% off pre-loved fashion with code - selected sellers", null], ["Ninja Refurbished Sale + Extra 20% off W/Code | Ninja Air Fryer PRO 4.7L AF140UK - Sold by NinjaKitchen", 59.99], ["Resident Evil Requiem - PS5 - w/code (£30.14 w/ £5 off Code - Select Accounts)", 35.14]]) is(`not an eBay-wide code: ${t.slice(0, 40)}`, eb(t, p), false);
 is("eBay code goes to free money", T.isMoney(D("10% off eligible items at eBay with code (max £75)", null, { category: "Other" })), true);
 is("an eBay item with a code is a normal deal", T.isMoney(D("Sonos Arc 20% off with code at eBay", 317, { category: "Electronics" })), false);
 // seasonal + limited drops (tools/data/flip_watch.json)

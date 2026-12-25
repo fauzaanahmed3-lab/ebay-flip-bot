@@ -21,15 +21,14 @@ function go(id, title, price, o = {}) {
 const to = (...a) => go(...a).to;
 // 25 Dec: the upside-down offer rule (cheap ones hidden, dear ones posted)
 is("PS5 Pro £780 with offers is posted", to("ps5pro", "Sony PS5 Pro console 2TB", 780, { offer: 1 }), "deals");
-is("PS5 Pro £850 with offers loses money", to("ps5pro", "Sony PS5 Pro console 2TB", 850, { offer: 1 }), "not posted");
-is("Switch 2 £310 offer loses money", to("switch2", "Nintendo Switch 2 console boxed", 310, { offer: 1 }), "not posted");
+is("PS5 Pro £850 with offers loses money", to("ps5pro", "Sony PS5 Pro console 2TB", 850, { offer: 1 }), "skipped");
+is("Switch 2 £310 offer loses money", to("switch2", "Nintendo Switch 2 console boxed", 310, { offer: 1 }), "skipped");
 is("cheap PS5 Pro is a hot deal", to("ps5pro", "Sony PS5 Pro console 2TB", 640), "hot-deals");
 is("Series X £460 pings", to("xboxsx", "Xbox Series X 1TB console", 460), "hot-deals");
 is("Series S £240 is a silent smaller deal", to("xboxss", "Xbox Series S 512GB console", 240), "deals");
 is("Series S £200 pings", to("xboxss", "Xbox Series S 512GB console", 200), "hot-deals");
 is("0 feedback goes to risky", to("ps5", "PS5 disc console with controller", 330, { fb: 0 }), "risky");
 is("PS5 disc offer that breaks even", to("ps5", "PS5 disc console with controller", 455, { offer: 1 }), "deals");
-is("PS5 disc offer that loses", to("ps5", "PS5 disc console with controller", 490, { offer: 1 }), "not posted");
 // offers already include the buyer fee, so offer + postage = what we pay
 const o = go("xboxsx", "Xbox Series X 1TB console", 505, { offer: 1 }), t = L.offerTarget(C, cat("xboxsx"), cat("xboxsx").models[1]);
 is("offer = the most we'd pay", o.offer, Math.trunc(t));
@@ -44,6 +43,11 @@ for (const x of ["Fully working, controller has no stick drift", "No scratches, 
 for (const x of ["No box, broken disc drive", "Does not come with box. Screen cracked", "controller has stick drift", "broken", "not working"]) is(`damage: ${x}`, L.damageIn(x), true);
 is("no controller drift is not no controller", to("xboxsx", "Xbox Series X 1TB console", 460, { text: "Great condition, no controller drift at all" }), "hot-deals");
 is("no controller at all", go("xboxsx", "Xbox Series X 1TB console", 460, { text: "Console, no controller" }).why, "sold without a controller");
+// discount codes
+const cps = (o) => ({ availableCoupons: [{ redemptionCode: "MERRYSAVE10", discountAmount: { value: "28.9" }, constraint: { expirationDate: "2099-12-30T23:59:59Z" }, ...o }] });
+is("reads a code", L.couponOf(cps({})), { code: "MERRYSAVE10", off: 28.9, until: "2099-12-30T23:59:59Z" });
+is("account-only and expired codes don't count", [L.couponOf(cps({ redemptionCode: "TAKE3" })), L.couponOf(cps({ constraint: { expirationDate: "2020-01-01T00:00:00Z" } })), L.couponOf({})], [null, null, null]);
+is("a loss is not even looked up", to("ps5", "PS5 disc console with controller", 490, { offer: 1 }), "skipped");
 // cards
 const card = L.alertPayload(C, go("xboxsx", "Xbox Series X 1TB console", 460).row).payload, f = Object.fromEntries(card.embeds[0].fields.map((x) => [x.name, x.value]));
 is("ping says the price and profit", /Series X.*£460.*~£\d+ profit/.test(card.content), true);

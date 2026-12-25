@@ -46,7 +46,7 @@ for (const [s, t, w] of [
   ["mix2", "Sage Barista Pro Espresso Machine SES878", "sagepro"],
   ["mix2", "Sage Barista Express Impress", "sageexpimpress"],
   ["ram", "Corsair Vengeance 32GB (2x16GB) DDR5 6000MHz", "ddr5_32"],
-  ["ram", "32GB DDR5 SODIMM laptop RAM", null],
+  ["ram", "32GB DDR5 SODIMM laptop RAM", "d5so32"],
   ["ram", "SK hynix 32GB DDR5 5600MHz CL46 Desktop RAM UDIMM 2Rx8", null],
   ["ram", "G.Skill Flare X5 32GB DDR5-6000 CL36 (2 x 16GB) DIMM", "ddr5_32"],
   ["ram", "Corsair Vengeance LPX 32GB (2 x 16GB) DDR4 3200MHz desktop", "ddr4_32"],
@@ -60,7 +60,7 @@ for (const [s, t, w] of [
   ["hand", "ASUS ROG Ally Z1 Extreme 512GB", "allyz1e"], ["hand", "ROG Ally X 1TB", "allyx"], ["hand", "ASUS ROG Xbox Ally X", null], ["hand", "PlayStation Portal Remote Player", "psportal"], ["hand", "Lenovo Legion Go 1TB", "legiongo"], ["hand", "Lenovo Legion Go S 512GB", "legiongos"], ["hand", "Steam Deck LCD 256GB", "deck256lcd"], ["hand", "Steam Deck OLED 512GB", null],
   ["garmin", "Garmin Fenix 7X Pro Sapphire Solar", "fenix7pro"], ["garmin", "Garmin Fenix 7 Solar 47mm", "fenix7"], ["garmin", "Garmin Epix Pro Gen 2 47mm", "epixpro"], ["garmin", "Garmin Epix Gen 2", "epix2"], ["garmin", "Garmin Edge 1040 Solar", "edge1040"], ["garmin", "Mount for Garmin Edge 1040 case", null],
   ["action", "DJI Mini 3 Pro Fly More Combo", "mini3profm"], ["action", "DJI Mini 3 Pro drone RC", "mini3pro"], ["action", "DJI Osmo Pocket 3", "pocket3"], ["action", "DJI Mini 3 battery only", null],
-  ["apple", "Apple MacBook Air M1 16GB 512GB", "mba_m1_16"], ["apple", "Apple MacBook Air M1 2020 8GB 256GB", "mba_m1"], ["apple", "iPad mini 6th Gen 64GB", "ipadmini6"], ["apple", "MacBook Air M1 iCloud locked", null],
+  ["laptop", "Apple MacBook Air M1 16GB 512GB", "mba_m1_16"], ["laptop", "Apple MacBook Air M1 2020 8GB 256GB", "mba_m1"], ["tablet", "iPad mini 6th Gen 64GB", "ipadmini6"], ["laptop", "MacBook Air M1 iCloud locked", null],
   ["retro", "New Nintendo 3DS XL Metallic Blue", "new3dsxl"], ["retro", "Nintendo 3DS XL Red", "n3dsxl"], ["retro", "Nintendo 3DS XL game only", null], ["retro", "Nintendo 64 N64 Console with controller", "n64"],
   ["wheel", "Moza R5 Racing Bundle", "mozar5"], ["hifi", "Marantz PM6007 Integrated Amplifier", "pm6007"], ["cpu", "AMD Ryzen 7 5800X CPU", "cpu5800x"], ["cpu", "AMD Ryzen 7 5800X3D", null], ["maker", "Synology DS920+ 4 bay NAS", "ds920"], ["music", "Roland SP-404 MKII Sampler", "sp404mk2"],
 ]) is(t, m(s, t), w);
@@ -80,6 +80,16 @@ is("no artifacts is fine", !!tc("Fully tested, no artifacts, runs great. Fans sp
 is("no display", !!tc("Selling as gives no display output"), true);
 is("due at minute 0", T.due(T.SWEEPS, 12, 0, false).map((x) => x.id), ["gpu"]);
 const day = []; for (let h = 0; h < 24; h++) for (let i = 0; i < 60; i++) day.push(...T.due(T.SWEEPS, h, i, false)); is("under 1100 searches a day", day.length < 1100, true);
+// 25 Dec: new products, cleaner rules, discount codes
+for (const [s1, t, w] of [["phone", "Apple iPhone 15 Pro 128GB Natural Titanium Unlocked", "ip15p"], ["phone", "Apple iPhone 14 Pro Max 256GB Purple unlocked battery health 89%", "ip14pm"], ["phone", "iPhone 14 Pro Max iCloud locked", null],
+  ["laptop", "Apple MacBook Air M1 8GB 256GB (Unlocked) battery health 89%", "mba_m1"], ["laptop", "MacBook Air M1 8GB 256GB needs battery", null], ["ssd", "X105Lite M.2 NVMe SSD PCIe 4.0 Gen4 Internal Gaming Solid State Drive 4TB", null], ["ssd", "GM07 M.2 2280 PCIe Gen4 NVMe SSD, High Speed 3D TLC NAND 4TB", null], ["ssd", "Crucial P3 4TB PCIe 3.0 M.2 NVMe SSD", "ssd4"], ["ssd", "Samsung 990 PRO 500GB 1TB 2TB 4TB NVMe", null],
+  ["wheel", "Logitech G29 PS4 PS5 Steering Wheel ONLY", null], ["action", "DJI RC 2 Controller RC331 for Neo/Air 3/Mini 4 Pro", null], ["tablet", "Apple iPad mini 1 7.9 Inch 16GB Wi-Fi", null], ["tablet", "Apple IPAD Mini 5, A2133, 7.9in, 64GB", null], ["retro", "Nintendo Wii Console RVL-001 GameCube Compatible", null], ["wheel", "LED Grow Light 100W SF1000", null], ["maker", "reMarkable 2 Type Folio Keyboard Case", null]]) is(`${s1}: ${t.slice(0, 50)}`, m(s1, t), w);
+const G0 = { ...W.find((x) => x.id === "ddr5_32"), typical: 300, post: 4, min_profit: 40 }; const li = (v, o = {}) => ({ price: { value: String(v) }, shippingOptions: [{ shippingCost: { value: "0" } }], itemCreationDate: new Date().toISOString(), ...o });
+is("a code turns a near miss into a deal", [T.priceGem(G0, li(260)).verdict, T.priceGem(G0, li(260, { couponOff: 26 })).verdict, T.priceGem(G0, li(260, { couponOff: 26 })).allIn], [null, "deal", 234]);
+is("old listing: skipped in the newest search, fine in the market search", [T.priceGem(G0, li(200, { itemCreationDate: "2026-01-01T00:00:00Z" })).verdict, T.priceGem(G0, li(200, { itemCreationDate: "2026-01-01T00:00:00Z" }), true).verdict], [null, "deal"]);
+is("market window", (({ lo, hi }) => lo > 100 && hi > 230 && hi < 300)(T.marketWindow(G0)), true);
+is("sellers with no recent ratings are fine", [T.sellerOk({ seller: { feedbackScore: 40, feedbackPercentage: "0.0" } }), T.sellerOk({ seller: { feedbackScore: 4, feedbackPercentage: "0.0" } }), T.sellerOk({ seller: { feedbackScore: 90, feedbackPercentage: "91" } })], [true, false, false]);
+is("no charger is noticed", [T.NO_CHARGER.test("great laptop, no charger"), T.NO_CHARGER.test("comes with charger")], [true, false]);
 const I = T.cleanIdeas([{ name: "Zelda Switch 2 console", q: "zelda switch 2 console", must: ["zelda", "switch 2"], not: ["case"], shop: 435, why: "sold out" }, { name: "Pokémon box", q: "pokemon etb", must: ["pokemon"], shop: 50 }, { name: "x", q: "ab", must: [], shop: 5 }]);
 is("ideas cleaned", I.map((x) => x.name), ["Zelda Switch 2 console"]);
 is("trend buy", T.trendVerdict(I[0], { p25: 600, matched: 12, sold_pm: 20 }).verdict, "buy"); is("trend no sales = watch", T.trendVerdict(I[0], { p25: 600, matched: 12, sold_pm: 1 }).verdict, "watch"); is("trend no", T.trendVerdict(I[0], { p25: 380, matched: 12, sold_pm: 50 }).verdict, "no");

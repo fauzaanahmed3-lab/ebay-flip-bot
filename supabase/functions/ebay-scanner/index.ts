@@ -64,8 +64,8 @@ async function ebayGet(R: Run, url: string): Promise<Response> {
   return r;
 }
 async function ebaySearch(R: Run, cat: Any, query: string | null, categoryIds: string | null = null, limit = 50, sort = "newlyListed"): Promise<Any[]> {
-  const filter = ["buyingOptions:{FIXED_PRICE}", "conditions:{NEW|USED}", "itemLocationCountry:GB",
-    `price:[${cat.price_min}..${cat.price_max}]`, "priceCurrency:GBP"].join(",");
+  const filter = ["buyingOptions:{FIXED_PRICE}", L.CONDITIONS, "itemLocationCountry:GB",
+    `price:[${cat.price_min}..${cat.price_max}]`, "priceCurrency:GBP", ...(cat.sellers ? [`sellers:{${cat.sellers.join("|")}}`] : [])].join(",");
   const p = new URLSearchParams({ filter, sort, limit: String(limit) });
   if (query) p.set("q", query);
   if (categoryIds) p.set("category_ids", categoryIds);
@@ -242,12 +242,13 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
   const swept: Record<string, Any[]> = {};
   const sweepJobs = (C.sweeps ?? []).map(async (s: Any) => {
     const members = s.cats.filter((id: string) => enabled.has(id));
-    if (!members.length || !(full || secondHalf || minute % ((s.every_min ?? 1) * slow) === 0)) return;
+    const every = s.every_min ?? 1;                          // the outlet shops (every 10 min) skip the half-minute ticks
+    if (!members.length || !(full || (secondHalf ? every === 1 : minute % (every * slow) === 0))) return;
     try {
       const items = await ebaySearch(R, s, null, s.category_ids, s.limit ?? 200);
       const age = L.newestAgeMin(items, now);
       LOG.push(`🧹 sweep \`${s.id}\`: ${items.length} listings for ${members.join(", ")}` + (age !== null ? ` · newest ${age} min old` : ""));
-      for (const id of members) swept[id] = items;
+      for (const id of members) swept[id] = (swept[id] ?? []).concat(items);
     } catch (e) {
       LOG.push(`⚠️ sweep ${s.id} failed (${(e as Error).message}): falling back to keyword searches`);
     }
@@ -291,11 +292,12 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
   // 3. what's new (or cheaper by £5+)
   const candIds = new Set(cands.map(([, c]) => c.item_id));
   const allIds = [...new Set([...candIds, ...ctx.SOFT.map(([, c]) => c.item_id)])];
-  const old = new Map<string, number>(), AI_OK = new Map<string, string>(), SCREENED_IN = new Map<string, string>();
+  const old = new Map<string, number>(), AI_OK = new Map<string, string>(), SCREENED_IN = new Map<string, string>(), returned = new Set<string>();
   if (R.mode !== "dry") {
     for (let k = 0; k < allIds.length; k += 150) {
-      const rows = await sb(`${R.table}?select=item_id,all_in,status,variant,category&item_id=in.(${encodeURIComponent(q(allIds.slice(k, k + 150)))})`) ?? [];
+      const rows = await sb(`${R.table}?select=item_id,all_in,status,variant,category,outcome&item_id=in.(${encodeURIComponent(q(allIds.slice(k, k + 150)))})`) ?? [];
       for (const row of rows) {
+        if (row.outcome === "gone") { returned.add(row.item_id); continue; }   // sold out or pulled, and now back: judge it again
         if (row.status === "ai_ok") AI_OK.set(row.item_id, row.variant ?? "");
         else if (row.status === "ai_screened_out") { SCREENED_IN.set(row.item_id, row.category ?? ""); old.set(row.item_id, Number(row.all_in || 0)); }
         else if (row.status !== "retry") old.set(row.item_id, Number(row.all_in || 0));
@@ -401,10 +403,12 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
         results.push({ ...(row ?? { ...L.stripWorking(c), verdict: "REJECT" }), ...goneNow() });
         return;
       }
+      // the real price: minus a discount code, if there is one that works for everybody
+      const cp = L.couponOf(details); c = { ...c, coupon: cp, all_in: L.r2(Number(c.price) + Number(c.shipping || 0) - (cp?.off ?? 0)) };
       const gd = guard(C, cat, c, details);
       if (gd.reject) {
         LOG.push(`🛑 ${L.short(c)}: ${gd.reject}, not posted`);
-        results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected", ai_reason: gd.reject.slice(0, 160) });
+        results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected", ai_reason: gd.reject.slice(0, 160), ...(returned.has(c.item_id) ? { outcome: null, gone_at: null } : {}) });
         return;
       }
       const reworded = gd.cand.reworded as string | undefined;
@@ -419,10 +423,11 @@ async function scan(R: Run, state: Record<string, string>, usedToday: Record<str
         const far = distance(row.location);
         if (far) row.notes = (far === "near" ? "🟢 COLLECTION: about an hour or less from Sheffield" : "🟠 COLLECTION: over an hour from Sheffield") + (row.notes ? "\n" + row.notes : "");
       }
+      if (row && returned.has(c.item_id)) { Object.assign(row, { outcome: null, gone_at: null, live_checks: 0 }); row.notes = "🔄 BACK FOR SALE: this one had gone and has just come back." + (row.notes ? "\n" + row.notes : ""); }
       if (row && c.rescued) row.notes = `🤖 AI found it (filters said: ${c.rescued})` + (row.notes ? "\n" + row.notes : "");
       if (!row) {
         LOG.push(`❌ ${L.short(c)}: rejected after reading the listing (` + (ctx.REJECT_WHY.get(c.item_id) ?? "wrong spec, damage or price") + ")");
-        results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected", ai_reason: (ctx.REJECT_WHY.get(c.item_id) ?? "wrong spec, damage or price").slice(0, 160) });
+        results.push({ ...L.stripWorking(c), verdict: "REJECT", status: "rejected", ai_reason: (ctx.REJECT_WHY.get(c.item_id) ?? "wrong spec, damage or price").slice(0, 160), ...(returned.has(c.item_id) ? { outcome: null, gone_at: null } : {}) });
         return;
       }
       if (L.forDeals(C, row) || L.forOffers(C, row) || L.forZero(C, row) || isCollect(C, row)) toPost.push({ cat, row, details });
@@ -680,7 +685,7 @@ async function digest(R: Run): Promise<Any> {
     if (L.ended(d)) { if (R.write) { await sb(`flip_listings?item_id=eq.${encodeURIComponent(r.item_id)}`, { method: "PATCH", body: JSON.stringify({ outcome: "gone", gone_at: iso, last_checked: iso }) }).catch(() => {}); await markCardGone(R, r.discord_msg_id, r.posted_at); } return; }
     const cat = L.catById(C, r.category);
     if (guard(C, cat, { ...r, model: r.variant, lane: "EXACT" }, d).reject) return;
-    const price = shownPrice(d, Number(r.price)) || Number(r.price), w = worth(r, price + Number(r.shipping || 0));
+    const price = shownPrice(d, Number(r.price)) || Number(r.price), cp = L.couponOf(d), w = worth(r, price + Number(r.shipping || 0) - (cp?.off ?? 0));
     if (w >= 20) live.push({ r, w, price });
   }));
   live.sort((a, b) => b.w - a.w);

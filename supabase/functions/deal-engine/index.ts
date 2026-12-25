@@ -819,11 +819,11 @@ async function runMoney(items: Deal[], write: boolean, log: string[]): Promise<v
 }
 const moneyKey = (d: Deal) => "money|" + norm(d.title).replace(/ ?- ?(first|1st) [\d,]+ (opt|claim|user).*$/, "").replace(/[^a-z0-9£]+/g, " ").trim();
 // eBay-wide codes ("10% off at eBay with code ...") cut the price of every eBay deal we post, so members should know
-const EBAY_CODE = /(\b\d{1,2}% (off|discount)\b.{0,60}\bebay\b|\bebay\b.{0,60}\b\d{1,2}% (off|discount)\b)/;
+const EBAY_CODE = /\b\d{1,2} ?% ?(off|discount)\b|£\d+ off (£\d+|when)/, EBAY_WIDE = /selected (sellers|es+l+ers|items)|entire site|eligible (items|sellers)|when you spend|get \d+ ?% off with code|\d{3,} ?\+? ?sellers|refurbished items/, NOT_OURS = /fashion|clothing|trainers|parts for|motors/;
 function isMoney(d: Deal): boolean {
   if (!CFG.money || d.source !== "hukd") return false;
   const t = norm(d.title);
-  if (EBAY_CODE.test(t) && /\b(code|voucher|coupon|selected sellers|eligible)\b/.test(norm(`${d.title} ${d.desc}`)) && (d.price === null || d.price === 0)) return true;
+  if ((/^ebay/i.test(d.merchant) || /\bebay\b/.test(t)) && EBAY_CODE.test(t) && EBAY_WIDE.test(t) && !NOT_OURS.test(t)) return true;
   if (MONEY_NO.test(t) || !MONEY.test(t)) return false;
   if (MONEY_SHOPS.test(d.merchant) || /quidco|topcashback/.test(t)) return RESELL_SHOPS.test(t) && Number(t.match(/£ ?(\d+) bonus/)?.[1] ?? 0) >= 10;
   return /finance|services|broadband/i.test(d.category) || /bank|current account|switch/.test(t);

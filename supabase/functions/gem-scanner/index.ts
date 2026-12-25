@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
     type C = { item: Any; g: Gem; p: Priced };
     const cands: C[] = [], stats: Record<string, Any> = {}, live = new Map<string, { ids: Set<string>; oldest: number }>();
     await Promise.all(jobs.map(async (s) => {
-      const p = new URLSearchParams({ filter: `buyingOptions:{FIXED_PRICE},conditions:{NEW|USED},itemLocationCountry:GB,price:[${s.lo}..${s.hi}],priceCurrency:GBP`, sort: "newlyListed", limit: "200" });
+      const p = new URLSearchParams({ filter: `buyingOptions:{FIXED_PRICE},${L.CONDITIONS},itemLocationCountry:GB,price:[${s.lo}..${s.hi}],priceCurrency:GBP`, sort: "newlyListed", limit: "200" });
       if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
       const r = await eb(`/buy/browse/v1/item_summary/search?${p}`);
       if (!r.ok) { log.push(`⚠️ ${s.id}: eBay HTTP ${r.status}`); await r.body?.cancel(); return; }
@@ -72,7 +72,7 @@ Deno.serve(async (req) => {
       for (const item of items) {
         if (String(item.conditionId ?? "") === "7000") continue;                 // "for parts" slips through the USED filter: don't pay a lookup for it
         const g = matchGem(gems, s.id, item.title ?? ""); if (!g) continue; x.matched++;
-        const pr = priceGem(g, item); if (!pr.verdict) { (x.why ??= {})[pr.why] = (x.why[pr.why] ?? 0) + 1; continue; }
+        const pr = priced(g, item, false); if (!pr.verdict) { (x.why ??= {})[pr.why] = (x.why[pr.why] ?? 0) + 1; continue; }
         if (!sellerOk(item)) { x.weak = (x.weak ?? 0) + 1; continue; }
         x[pr.verdict + "s"]++; cands.push({ item, g, p: pr });
       }
@@ -84,12 +84,12 @@ Deno.serve(async (req) => {
       const x: Any = stats.market = { items: next.map((g) => g.id).join(","), listings: 0, matched: 0, deals: 0, offers: 0 };
       await Promise.all(next.map(async (g) => {
         const w = marketWindow(g); if (w.hi <= w.lo) return;
-        const p = new URLSearchParams({ q: g.sold_query ?? g.name, filter: `buyingOptions:{FIXED_PRICE},conditions:{NEW|USED},itemLocationCountry:GB,price:[${w.lo}..${w.hi}],priceCurrency:GBP`, sort: "price", limit: "100" });
+        const p = new URLSearchParams({ q: g.sold_query ?? g.name, filter: `buyingOptions:{FIXED_PRICE},${L.CONDITIONS},itemLocationCountry:GB,price:[${w.lo}..${Math.min(560, Math.round(w.hi * 1.1))}],priceCurrency:GBP`, sort: "price", limit: "100" });
         const r = await eb(`/buy/browse/v1/item_summary/search?${p}`); if (!r.ok) { log.push(`⚠️ market ${g.id}: eBay HTTP ${r.status}`); await r.body?.cancel(); return; }
         for (const item of (await r.json()).itemSummaries ?? []) {
           x.listings++; if (String(item.conditionId ?? "") === "7000") continue;
           const hit = matchGem([g], null, item.title ?? ""); if (!hit) continue; x.matched++;
-          const pr = priceGem(hit, item, true); if (!pr.verdict || !sellerOk(item)) continue;
+          const pr = priced(hit, item, true); if (!pr.verdict || !sellerOk(item)) continue;
           x[pr.verdict + "s"]++; if (!cands.some((c) => c.item.itemId === item.itemId)) cands.push({ item, g: hit, p: pr });
         }
       }));
@@ -107,7 +107,7 @@ Deno.serve(async (req) => {
     const ch = JSON.parse(st.engine_channels ?? "{}").gems, role = JSON.parse(st.ping_roles ?? "{}").gems;
     const out: Any[] = []; let posts = 0;
     const twins = new Set<string>();
-    for (const { item, g, p } of fresh.slice(0, LOOKUPS)) {
+    for (const { item, g, p: p0 } of fresh.slice(0, LOOKUPS)) { let p = p0;
       if (posts >= POSTS && !dry) break;                    // the rest stay unseen and come next run
       // one card per seller and product every 3 days, unless it's £10+ cheaper than the last one
       const place = item.itemLocation?.postalCode ?? "", twin = `${g.id}|${item.seller?.username ?? place}`;
@@ -117,13 +117,18 @@ Deno.serve(async (req) => {
       const r = await eb(`/buy/browse/v1/item/${encodeURIComponent(item.itemId)}`);
       if (!r.ok) { await r.body?.cancel(); if (r.status !== 404) log.push(`item HTTP ${r.status}`); if (r.status === 404 && !dry) await save(item, g, p, "rejected", "already gone", null); continue; }
       const d = await r.json();
-      let why = L.ended(d) ? "already gone" : textCheck(d), ai: { ok: boolean; why: string } | null = null;
+      // eBay codes: the search only says "has one"; now we know the code and the exact £ off, so price it again
+      const cp = L.couponOf(d); let codeGone = false;
+      if (cp || item.couponOff) { const q = priceGem(g, { ...item, couponOff: cp?.off ?? 0 }, true); if (q.verdict) p = q; else codeGone = true; }
+      let why = L.ended(d) ? "already gone" : codeGone ? "only a deal with a code that isn't there" : textCheck(d), ai: { ok: boolean; why: string } | null = null;
       if (!why) { ai = await askAi(g, item.title, L.listingText(d), bump, log); if (ai && !ai.ok) why = `AI: ${ai.why}`; }
       const noCh = !why && NO_CHARGER.test(L.norm(L.listingText(d)));
       if (noCh) { p.profit -= 12; if (p.verdict === "deal" && p.profit < Number(g.min_profit) * 0.75) why = "no charger, and too little profit left after buying one"; }
-      const age = listedMin(item), was = before.get(item.itemId) ?? null, ping = !why && p.verdict === "deal" && !!ai && age !== null && (age <= RULES.pingFreshMin || was !== null);
+      const age = listedMin(item), was = before.get(item.itemId) ?? null;
+      // prices worked out from asking prices (price_src "ask") only ping with a third more profit than needed
+      const ping = !why && p.verdict === "deal" && !!ai && age !== null && (age <= RULES.pingFreshMin || was !== null || !!cp) && (g.price_src !== "ask" || p.profit >= Number(g.min_profit) * 1.33);
       let msg: string | null = null;
-      if (!why && !dry && ch) { msg = await post(ch, card(item, d, g, p, !!ai, age, ping ? role : null, was, noCh), log); if (msg) posts++; }
+      if (!why && !dry && ch) { msg = await post(ch, card(item, d, g, p, !!ai, age, ping ? role : null, was, noCh, cp), log); if (msg) posts++; }
       if (!why) twins.add(twin);
       if (!dry) await save(item, g, p, why ? "rejected" : "posted", why ?? ai?.why ?? "not AI-checked", msg);
       out.push({ title: item.title, gem: g.name, verdict: p.verdict, all_in: p.allIn, offer: p.offer, profit: p.profit, collection: p.collection, listed_min: age, result: why ?? "post", ping, url: item.itemWebUrl?.split("?")[0] });
@@ -152,13 +157,20 @@ async function goneCheck(token: string, gems: Gem[], live: Map<string, { ids: Se
     if (gone) { await greyCard(r.msg_id, Math.round((now - Date.parse(r.first_seen)) / 3600e3)); log.push(`gone: ${r.gem_id}`); }
   }
 }
+// price it as it stands; if that's too dear and the listing has a discount code, see if about 10% off would make it a deal
+function priced(g: Gem, item: Any, anyAge: boolean): Priced {
+  const a = priceGem(g, item, anyAge); if (a.verdict || !item.availableCoupons) return a;
+  const off = Math.min(75, Number(item.price?.value ?? 0) * 0.1), b = priceGem(g, { ...item, couponOff: off }, anyAge);
+  if (b.verdict) item.couponOff = off;
+  return b.verdict ? b : a;
+}
 const count = (use: Record<string, number>) => sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
 const EB = "https://api.ebay.com/buy/browse/v1", eh = (t: string) => ({ headers: { Authorization: `Bearer ${t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) });
 
 async function auctions(token: string, gems: Gem[], ch: string | undefined, quiet: boolean, bump: (k: string) => void, log: string[]) {
   const end = new Date(Date.now() + 80 * 60000).toISOString().replace(/\.\d+Z/, "Z"), found: Any[] = []; let seenN = 0;
   await Promise.all(SWEEPS.filter((s) => !["ssd", "ram"].includes(s.id)).map(async (s) => {
-    const p = new URLSearchParams({ filter: `buyingOptions:{AUCTION},conditions:{NEW|USED},itemLocationCountry:GB,itemEndDate:[..${end}]`, sort: "endingSoonest", limit: "200" });
+    const p = new URLSearchParams({ filter: `buyingOptions:{AUCTION},${L.CONDITIONS},itemLocationCountry:GB,itemEndDate:[..${end}]`, sort: "endingSoonest", limit: "200" });
     if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
     bump("ebay"); const r = await fetch(`${EB}/item_summary/search?${p}`, eh(token)); if (!r.ok) { log.push(`auctions ${s.id} HTTP ${r.status}`); await r.body?.cancel(); return; }
     for (const i of (await r.json()).itemSummaries ?? []) {
@@ -267,7 +279,7 @@ async function save(item: Any, g: Gem, p: Priced, status: string, reason: string
   await sb("gem_seen?on_conflict=item_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ item_id: item.itemId, gem_id: g.id, title: String(item.title ?? "").slice(0, 200), url: item.itemWebUrl?.split("?")[0] ?? null,
     all_in: p.allIn, offer: p.offer, profit: p.profit, verdict: p.verdict, status, reason, msg_id: msg, collection: p.collection, location: item.itemLocation?.postalCode ?? item.itemLocation?.city ?? null, listed_at: item.itemCreationDate ?? null, updated_at: new Date().toISOString() }) });
 }
-function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number | null, role: string | null, was: number | null, noCh: boolean) {
+function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number | null, role: string | null, was: number | null, noCh: boolean, cp: L.Coupon | null) {
   const url = item.itemWebUrl?.split("?")[0], id = String(item.itemId).split("|")[1], deal = p.verdict === "deal", s = d.seller ?? item.seller ?? {};
   const sold = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(g.sold_query ?? g.name)}&LH_Sold=1&LH_Complete=1&LH_BIN=1&LH_PrefLoc=1&LH_ItemCondition=3000`;
   const pay = `https://pay.ebay.co.uk/rxo?action=create&rypsvc=true&pagename=ryp&item=${id}&TransactionId=-1`;
@@ -279,10 +291,11 @@ function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number |
       title: `${deal ? "💎 GEM" : "💬 SEND AN OFFER"} · ${g.name}`.slice(0, 250), url, color: deal ? 0x3498DB : 0x95A5A6, description: String(item.title ?? "").slice(0, 200),
       fields: [
         { name: deal ? "Buy" : "Offer", value: deal ? `**${money(p.allIn)}** ${p.collection ? "(collection or ask about postage)" : p.ship ? "delivered" : "free delivery"}` : `**£${p.offer}** (asking ${money(p.allIn - p.ship)}${p.ship ? ` + ${money(p.ship)} post` : ""})`, inline: true },
-        { name: "Used ones sell for", value: `~${money(Number(g.typical))}\n(sold prices checked ${new Date(g.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
+        { name: "Used ones sell for", value: `~${money(Number(g.typical))}\n(${g.price_src === "ask" ? "our guess from asking prices" : "sold prices checked"} ${new Date(g.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
         { name: "Profit", value: `**~${money(p.profit)}**\n(after fees + ~£${g.post} postage)`, inline: true },
         { name: "Seller", value: `${s.feedbackPercentage ?? "?"}% (${s.feedbackScore ?? "?"})${s.sellerAccountType ? ` · ${String(s.sellerAccountType).toLowerCase()}` : ""}${where ? ` · 📍 ${where}` : ""}`, inline: false },
-        ...(was !== null ? [{ name: "📉 Price dropped", value: `Was ${money(was)}, now ${money(p.allIn)}.`, inline: false }] : []),
+        ...(cp ? [{ name: "🎟️ Discount code", value: `Type **${cp.code}** at checkout: £${cp.off.toFixed(2)} off, already taken off the price above${cp.until ? ` (ends ${new Date(cp.until).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })})` : ""}.`, inline: false }] : []),
+        ...(was !== null && was > p.allIn ? [{ name: "📉 Price dropped", value: `Was ${money(was)}, now ${money(p.allIn)}.`, inline: false }] : []),
         ...(g.note || noCh || (age ?? 0) > 21 * 1440 ? [{ name: "Check first", value: [noCh ? "No charger: about £12 for one is already taken off the profit." : "", (age ?? 0) > 21 * 1440 ? `Listed ${Math.round((age ?? 0) / 1440)} days ago, so read it carefully, ask what's wrong with it, and try a lower offer.` : "", g.note ?? ""].filter(Boolean).join("\n"), inline: false }] : []),
         { name: "Links", value: `[Listing](${url})${deal ? ` · [⚡ Checkout](${pay})` : ""} · [Sold prices](${sold})`, inline: false },
       ],

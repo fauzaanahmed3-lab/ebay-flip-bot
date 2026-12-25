@@ -116,6 +116,23 @@ export function deadIn(details: Any): string | null {
   return null;
 }
 
+// ---------- eBay discount codes (25 Dec): the search says "has a coupon", the item call gives the code and the £ off ----------
+// some codes only work for accounts eBay picked, so they never count as profit
+const ACCOUNT_ONLY = /^(TAKE\d|DISCOVER\d|SAVER\d|PERK|STAR\d|SHOP\d|ICON\d|SAVE50|WINTER\d|FREEZE\d|WELCOME|NEW)/i;
+export type Coupon = { code: string; off: number; until: string | null };
+export function couponOf(details: Any, now = new Date()): Coupon | null {
+  let best: Coupon | null = null;
+  for (const c of details?.availableCoupons ?? []) {
+    const off = Number(c.discountAmount?.value ?? 0), code = String(c.redemptionCode ?? ""), until = c.constraint?.expirationDate ?? null;
+    if (!code || !(off > 0) || ACCOUNT_ONLY.test(code) || (until && Date.parse(until) < now.getTime())) continue;
+    if (!best || off > best.off) best = { code, off, until };
+  }
+  return best;
+}
+export const couponLine = (c: Coupon) => `🎟️ CODE **${c.code}** takes £${c.off.toFixed(2)} off (already taken off the price here)${c.until ? `, ends ${new Date(c.until).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : ""}. Type it in at checkout.`;
+// everything except "for parts": the old NEW|USED filter hid all refurbished stock
+export const CONDITIONS = "conditionIds:{1000|1500|1750|2000|2010|2020|2030|2500|2750|3000|4000|5000|6000}";
+
 // ---------- profit rules ----------
 const PROFIT_TIERS: [number, number, number][] = [[0, 300, 50], [300, 400, 75], [400, 1e6, 100]];
 export function requiredProfit(allIn: number): number {
@@ -186,7 +203,8 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
   const shipKnown = !!(shipOpts.length && "shippingCost" in shipOpts[0]);
   const ship = shipKnown ? Number(shipOpts[0].shippingCost.value ?? 0) || 0 : 0;
   const fee = includedFee(price);           // already inside the shown price (1 Dec fix: no longer added twice)
-  const allIn = r2(price + ship);
+  const guess = item.availableCoupons ? r2(Math.min(75, price * 0.1)) : 0;      // a code is usually 10%: the item call tells us exactly
+  const allIn = r2(price + ship - guess);
 
   const bestTarget = Math.max(...cat.models.map((m: Any) => catTarget(C, cat, m)));
   let gate = bestTarget * (1 + offerZone(C, cat));
@@ -208,7 +226,7 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
   const cand: Any = {
     item_id: item.itemId, category: cat.id, title: title.slice(0, 200),
     url: item.itemWebUrl ?? null, image_url: item.image?.imageUrl ?? null,
-    price, shipping: ship, all_in: allIn, fee,
+    price, shipping: ship, all_in: allIn, fee, coupon: null,
     best_offer: bestOffer, ship_known: shipKnown,
     seller: null, seller_feedback: fb, seller_pct: pct,
     listed_at: item.itemCreationDate ?? null,
@@ -233,6 +251,8 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
         && !(cat.extra_band && allIn <= target + cat.extra_band)) {
       return no(ctx, cat.id, "too pricey");
     }
+    // over our price AND a loss at the asking price: not worth a look-up (it's judged again every time the price changes)
+    if (allIn > target && allIn > netSale(model.typical ?? model.strong) - cat.post_out - C.packaging_cost) return no(ctx, cat.id, "a loss at the asking price");
     return { ...cand, lane: "EXACT", model: model.name };
   }
   if (has(cat.family, t)) return { ...cand, lane: "VAGUE" };
@@ -240,7 +260,7 @@ export function triage(ctx: Ctx, cat: Any, item: Any): Any | null {
 }
 
 // ---------- stage 5: confirm with item details, then score ----------
-export const DROP = ["best_offer", "model", "condition", "ship_known", "fee", "soft_reason", "rescued", "item_location"];
+export const DROP = ["best_offer", "model", "condition", "ship_known", "fee", "soft_reason", "rescued", "item_location", "coupon"];
 export function stripWorking(c: Any): Any {
   const o: Any = {};
   for (const [k, v] of Object.entries(c)) if (!DROP.includes(k)) o[k] = v;
@@ -304,6 +324,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   if (details && details.seller?.sellerAccountType === "BUSINESS" && cand.fee) {
     cand = { ...cand, fee: 0 };
   }
+  if (cand.coupon) notes.push(couponLine(cand.coupon));
   let lane: string = cand.lane;
   let model: Any = cat.models.find((m: Any) => m.name === cand.model) ?? null;
   if (lane === "VAGUE") {
@@ -365,6 +386,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   const tooCheap = tooCheapToBeTrue(cat, model, allIn, cond);
   if (tooCheap) notes.push(`⚠️ Too cheap to be true? ${tooCheap} Check for a scam or a hijacked account before paying.`);
   if (model.note) notes.push(model.note);
+  if (cat.safety_net && lane !== "UNCONFIRMED") notes.push(`🛟 SAFETY NET: Envirofone pays up to £${cat.safety_net} for one in top condition, if it won't sell.`);
 
   const strongGross = model.strong;
   const businessProfit = r2(profit + (strongGross - netSale(strongGross)) - (strongGross * (C.business_fee_pct ?? 0.087) + (C.business_fee_fixed ?? 0.48)));
