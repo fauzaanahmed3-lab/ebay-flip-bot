@@ -28,16 +28,15 @@ Deno.serve(async (req) => {
   const u = new URL(req.url), mode = u.searchParams.get("mode") ?? "run", dry = mode !== "run", log: string[] = [], use: Record<string, number> = {};
   const bump = (k: string) => (use[k] = (use[k] ?? 0) + 1);
   try {
-    const st: Record<string, string> = Object.fromEntries((await sb("bot_state?select=key,value&key=in.(ebay_app_token,ebay_limit,engine_channels,ping_roles,gem_config)") ?? []).map((r: Any) => [r.key, r.value]));
+    const st: Record<string, string> = Object.fromEntries((await sb("bot_state?select=key,value&key=in.(ebay_app_token,ebay_limit,engine_channels,ping_roles,gem_config,owner_key)") ?? []).map((r: Any) => [r.key, r.value]));
     const cfg = { on: true, dayStop: 4700, ...JSON.parse(st.gem_config ?? "{}") }, limit = Number(st.ebay_limit ?? 5000);
+    if (mode !== "run" && (!st.owner_key || req.headers.get("x-owner-key") !== st.owner_key)) return Response.json({ error: "owner key needed" }, { status: 403 });
     if (!cfg.on && !dry) return Response.json({ skipped: "switched off" });
     const tk = JSON.parse(st.ebay_app_token ?? "{}");
     if (!tk.t || Date.parse(tk.exp) < Date.now() + 60000) return Response.json({ skipped: "eBay token not fresh" });
     const fast = limit >= 9000, now = new Date();
     const hour = Number(now.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }));
     if (mode === "demand") {
-      const k = (await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value;
-      if (!k || req.headers.get("x-owner-key") !== k) return Response.json({ error: "owner key needed" }, { status: 403 });
       const out = await demand(tk.t, (await req.json()).items ?? [], bump);
       await count(use); return Response.json({ mode, out, use });
     }

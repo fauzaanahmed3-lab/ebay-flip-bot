@@ -103,6 +103,26 @@ is("scout: holiday", sc("7 Night Vintage Bus Stay With Pool & Hot Tub", 491, "Tr
 is("scout: whisky", sc("Tamnavulin Speyside Single Malt Scotch Whisky 70cl", 25, "Groceries"), false);
 is("scout: cheap", sc("Kilner Butter Churner", 12), false);
 is("scout: sim", sc("24M Sim Only 100GB", 132), false);
+// 25 Dec audit
+const lane = (a, d, c) => T.laneOf(a, d, c, T.profitOf(a, c)).lane;
+is("shoes are out", T.mathsGate(D("Converse Shai 001 shoe", 33), A({ kind: "other" })), "not our kind of product");
+is("AI's hunch alone is no price error", lane(A({ glitch: true, rrp: 130, price: 60 }), D("Shoe", 60), chk(140)), "flip");
+is("60% off new is one", lane(A({ glitch: true, rrp: 300, price: 100 }), D("x", 100), chk(280)), "error");
+is("refurb is never a price error", lane(A({ glitch: true, rrp: 800, price: 200, condition: "refurb" }), D("Sonos Arc refurbished", 200), chk(420)), "flip");
+is("sale announcement", T.mathsGate(D("New Year Epic Deals now live - big savings on TVs, laptops & tech", 299), A({ must: ["vivobook", "15"] })), "sale announcement, not one product");
+is("sale on one named product is fine", T.mathsGate(D("Boxing Day sale now on: ASUS Vivobook 15 £299", 299), A({ must: ["vivobook", "15"] })), null);
+is("few on eBay = silent look", lane(A({ price: 349, rrp: 799 }), D("HP OmniBook 17", 349), { ...chk(584, 3), low: 649, few: true }), "look");
+is("graphics card keeps less than a laptop", [T.keeps(A({ product: "MSI GeForce RTX 5070 12GB" })), T.keeps(A({ product: "Lenovo Legion laptop RTX 5070" })), T.keeps(A({ kind: "lego" }))], [0.877, 0.913, 0.865]);
+const nosale = T.card(D("x", 100), A(), { ...chk(180), sold: 0 }, T.profitOf(A(), chk(180)), "flip");
+is("no sales seen = no ping", [nosale.content ?? null, nosale.embeds[0].fields.some((f) => /No sales/.test(f.name))], [null, true]);
+is("sales seen = said on the card", /sold 41/.test(T.card(D("x", 100), A(), { ...chk(180), sold: 41 }, T.profitOf(A(), chk(180)), "flip").embeds[0].fields[1].value), true);
+const avail = (sold, left) => ({ estimatedAvailabilities: [{ estimatedSoldQuantity: sold, estimatedAvailableQuantity: left }] }); let seq = [];
+globalThis.fetch = async () => new Response(JSON.stringify(seq.shift()));
+seq = [avail(0, 1), avail(3, 4), avail(12, 9)]; is("adds up the sold counters", await T.soldCount("t", ["1", "2", "3"]), 15);
+seq = [avail(0, 5), avail(0, 3), avail(0, 1)]; is("two stockists, no sales", await T.soldCount("t", ["1", "2", "3"]), 0);
+seq = [avail(0, 1), avail(0, 1)]; is("single items tell nothing", await T.soldCount("t", ["1", "2"]), null);
+is("eBay code goes to free money", T.isMoney(D("10% off eligible items at eBay with code (max £75)", null, { category: "Other" })), true);
+is("an eBay item with a code is a normal deal", T.isMoney(D("Sonos Arc 20% off with code at eBay", 317, { category: "Electronics" })), false);
 // seasonal + limited drops (tools/data/flip_watch.json)
 const { readFileSync } = await import("node:fs");
 const F = JSON.parse(readFileSync(`${root}/tools/data/flip_watch.json`, "utf8")).map((x) => ({ ...x, checked_at: "2026-12-23" }));

@@ -4,6 +4,8 @@
 // Settings live in bot_state: discord_public_key, discord_app_id, tracker_cfg {"pct":15,"owner_channel":"<id>"}.
 // The bot token (only needed to register the commands and post to the owner channel) is the Edge secret DISCORD_BOT_TOKEN.
 // 23 Dec 2026: ping buttons (🔔 choose-your-pings: each button adds/removes a role) and /check (what does it sell for, max to pay: our price lists first, then live eBay for anything else).
+// 25 Dec 2026: "I bought this" (hold or right-click any deal card -> Apps) opens a small form that's already filled in · /undo · works only in our server ·
+//   /check no longer gives a console's price for a controller, strap or game · owner modes need the owner key.
 import nacl from "https://esm.sh/tweetnacl@1.0.3";
 import CONFIG_FILE from "../../../categories.json" with { type: "json" };   // console prices, same file the scanner uses
 
@@ -14,6 +16,7 @@ const TOKEN = Deno.env.get("DISCORD_BOT_TOKEN") ?? "";
 const sbH = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
 const DISCORD = "https://discord.com/api/v10";
 const EPHEMERAL = 64;
+const GUILD = "1567311167477518338";
 
 async function sb(path: string, init: RequestInit = {}): Promise<Any> {
   const r = await fetch(`${SB_URL}/rest/v1/${path}`, { ...init, headers: { ...sbH, ...(init.headers ?? {}) } });
@@ -43,13 +46,15 @@ export const COMMANDS = [
     { type: 4, name: "deal", description: "Which item", required: true, autocomplete: true },
     { type: 10, name: "price", description: "What it sold for (£)", required: true, min_value: 0 },
     { type: 10, name: "costs", description: "Your selling costs: postage, packaging, fees (£). Leave empty if none", required: false, min_value: 0 } ] },
+  { name: "I bought this", type: 3 },                          // hold (phone) or right-click (PC) a card -> Apps -> I bought this
+  { name: "undo", description: "Remove the last thing you logged by mistake (only you can see this)" },
   { name: "mydeals", description: "See your logged deals and what you owe (only you can see this)" },
   { name: "check", description: "What does it sell for, and what's the most I should pay? (only you can see this)", options: [
     { type: 3, name: "item", description: "Anything: Quest 3 512GB, Sony XM5, RTX 4070, DJI Mini 3", required: true, max_length: 80 },
     { type: 10, name: "price", description: "The price you've been offered (£), to see your profit", required: false, min_value: 0 } ] },
   { name: "pings", description: "Choose which alerts ping you (only you can see this)" },
-  { name: "owed", description: "Owner only: what everyone owes" },
-  { name: "paid", description: "Owner only: record a payment from a member", options: [
+  { name: "owed", description: "Owner only: what everyone owes", default_member_permissions: "8" },
+  { name: "paid", description: "Owner only: record a payment from a member", default_member_permissions: "8", options: [
     { type: 6, name: "member", description: "Who paid", required: true },
     { type: 10, name: "amount", description: "How much (£)", required: true, min_value: 0 } ] },
 ];
@@ -133,10 +138,12 @@ async function check(q0: string, price: number | null): Promise<string> {
   const lines: string[] = [];
   const row = (name: string, sell: number, post: number, note: string) => {
     const keep = netSale(sell) - post - 1, max = keep - Math.max(20, sell * 0.12);
-    lines.push(`**${name}** sells for ~${POUND(sell)} ${note}\nAfter fees and postage you keep ~${POUND(keep)}. Try to pay **${POUND(max)} or less**.` +
+    lines.push(`**${name}** sells for ~${POUND(sell)} ${note}\nAfter fees and postage you keep ~${POUND(Math.max(keep, 0))}. ${max >= 5 ? `Try to pay **${POUND(max)} or less**.` : "**Not worth flipping on its own.**"}` +
       (price !== null ? `\nAt ${POUND(price)}: **${keep - price >= 0 ? "~" + POUND(keep - price) + " profit" : "~" + POUND(price - keep) + " LOSS"}** ${keep - price >= Math.max(20, sell * 0.12) ? "✅" : keep - price > 0 ? "🟡 thin" : "❌"}` : ""));
   };
-  for (const c of (CONFIG_FILE as Any).categories.filter((c: Any) => c.enabled)) {
+  // "ps5 controller" or "quest 3 strap" isn't the console
+  const accessory = /\b(controllers?|pads?|dualsense|joy ?cons?|straps?|portal|games?|docks?|cases?|stands?|chargers?|headsets?|remote|camera|covers?|cables?|skins?|faulty|spares?|box only|disc drive|ssd|memory|card|psvr2?|vr2)\b/.test(q) && !/\b(with|consoles?|bundle|\+)\b/.test(q) && !/quest.*headset/.test(q);
+  if (!accessory) for (const c of (CONFIG_FILE as Any).categories.filter((c: Any) => c.enabled)) {
     if (c.must_have && !new RegExp(c.must_have).test(q)) continue;
     if (c.id === "ps5" && /\bpro\b/.test(q)) continue;
     const m = c.models.find((m: Any) => new RegExp(m.match).test(q));
@@ -175,10 +182,23 @@ async function check(q0: string, price: number | null): Promise<string> {
     for (const r of rows) if (Number(r.resale) >= 30) row(`${r.condition === "new" ? "New" : "Used"} ${r.product ?? r.query}`, Number(r.resale), 7, `(near the cheapest of ${r.n} listings on ${String(r.checked_at).slice(0, 10)})`);
   }
   const link = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(q0)}&LH_Sold=1&LH_Complete=1&LH_PrefLoc=1`;
-  return (lines.length ? lines.slice(0, 3).join("\n\n") : `I couldn't find enough UK listings for **${q0}**. Try fewer words, like the model name only.`) + `\n\n[See real sold prices on eBay](<${link}>)`;
+  return (lines.length ? lines.slice(0, 3).join("\n\n") : `I couldn't find enough UK listings for **${q0}**. Try fewer words, like the model name only.`) + `\n\n[See real sold prices on eBay](<${link}>) · [CeX price (same-day cash)](<https://uk.webuy.com/search?stext=${encodeURIComponent(q0)}>)`;
 }
 
+// what a deal card is about, from its own text ("🔴 Good deal · PS5 Slim Disc", "💎 GEM · RTX 3070", "🔥 SHOP FLIP · ...")
+export function fromCard(m: Any): { item: string; price: string } {
+  const e = m?.embeds?.[0] ?? {}, head = String(e.author?.name || e.title || ""), cut = head.split(" · ").slice(1).join(" · ") || head || String(m?.content ?? "");
+  const buy = (e.fields ?? []).find((f: Any) => /^(buy|offer|.*price)$/i.test(String(f.name ?? "").replace(/^\W+/, "")))?.value ?? "";
+  return { item: cut.replace(/<[^>]*>|[*_`]/g, "").trim().slice(0, 100), price: (String(buy).replace(/,/g, "").match(/£\s?(\d+(?:\.\d{1,2})?)/) ?? [])[1] ?? "" };
+}
+async function logBuy(uid: string, uname: string, item: string, price: number, bg: Promise<unknown>[]): Promise<Response> {
+  const [row] = await sb("tracked_deals", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ user_id: uid, username: uname, item, bought: price }) });
+  bg.push(ownerLog(`🛒 **${uname}** bought **${item}** for ${gbp(price)} (#${row.id})`));
+  return reply(`✅ Logged **#${row.id} ${item}**, paid ${gbp(price)}.\nWhen it sells, type \`/sold\` and pick it from the list. Made a mistake? \`/undo\`. Only you (and the server owner) can see your deals.`);
+}
 async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
+  // anyone can add a public bot to their own server and be admin there: only ours counts
+  if (i.guild_id !== GUILD) return i.type === 4 ? json({ type: 8, data: { choices: [] } }) : reply("This bot only works in the eBay Flip Bot server.");
   if (i.type === 3 && String(i.data?.custom_id ?? "").startsWith("ping:")) return await togglePing(i);
   const cfg = JSON.parse((await state()).tracker_cfg ?? "{}");
   const pct = Number(cfg.pct ?? 15);
@@ -192,6 +212,28 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
     return json({ type: 8, data: { choices: rows.filter((r: Any) => !typed || r.item.toLowerCase().includes(typed) || String(r.id) === typed)
       .map((r: Any) => ({ name: `#${r.id} ${r.item} (paid ${gbp(r.bought)})`.slice(0, 100), value: r.id })) } });
   }
+  if (i.type === 2 && cmd === "I bought this") {
+    const c = fromCard(Object.values(i.data.resolved?.messages ?? {})[0]);
+    const box = (id: string, label: string, value: string, max: number) => ({ type: 1, components: [{ type: 4, custom_id: id, label, style: 1, required: true, max_length: max, ...(value ? { value } : {}) }] });
+    return json({ type: 9, data: { custom_id: "bought", title: "I bought this", components: [box("item", "What did you buy?", c.item, 100), box("price", "What did you pay in total? (£, incl. postage)", c.price, 10)] } });
+  }
+  if (i.type === 5 && i.data?.custom_id === "bought") {
+    const v = Object.fromEntries((i.data.components ?? []).flatMap((r: Any) => r.components ?? []).map((c: Any) => [c.custom_id, String(c.value ?? "")]));
+    const price = Number(v.price.replace(/[£, ]/g, ""));
+    if (!v.item.trim() || !Number.isFinite(price) || price < 0 || price > 20000) return reply("❌ I need a name and a price in pounds, like `240`. Please try again.");
+    return await logBuy(uid, uname, v.item.trim(), price, bg);
+  }
+  if (cmd === "undo") {
+    const [row] = await sb(`tracked_deals?select=*&user_id=eq.${uid}&order=bought_at.desc&limit=1`) ?? [];
+    if (!row) return reply("There's nothing to undo.");
+    if (Date.now() - Date.parse(row.sold_at ?? row.bought_at) > 86400000) return reply(`Your last entry (#${row.id} ${row.item}) is over a day old, so I left it alone. Ask mori if it needs changing.`);
+    if (row.sold !== null) {
+      await sb(`tracked_deals?id=eq.${row.id}`, { method: "PATCH", body: JSON.stringify({ sold: null, costs: null, sold_at: null, profit: null, owed: null }) });
+      bg.push(ownerLog(`↩️ **${uname}** undid the sale of #${row.id} ${row.item}`)); return reply(`↩️ #${row.id} ${row.item} is back to **not sold yet**.`);
+    }
+    await sb(`tracked_deals?id=eq.${row.id}`, { method: "DELETE" });
+    bg.push(ownerLog(`↩️ **${uname}** removed #${row.id} ${row.item} (${gbp(row.bought)})`)); return reply(`↩️ Removed #${row.id} ${row.item}.`);
+  }
   if (cmd === "check") {                                       // answers "thinking..." at once, then fills in the price (eBay can take a few seconds)
     const p = opt(i, "price"), item = String(opt(i, "item") ?? "");
     bg.push((async () => {
@@ -202,11 +244,7 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
   }
   if (cmd === "pings") return json({ type: 4, data: { content: "**Your pings** (tap to switch on or off)", components: pingPanel(await pingRoles(), i.member?.roles ?? [], true), flags: EPHEMERAL } });
   if (cmd === "bought") {
-    const item = String(opt(i, "item")).trim(), price = Number(opt(i, "price"));
-    const [row] = await sb("tracked_deals", { method: "POST", headers: { Prefer: "return=representation" },
-      body: JSON.stringify({ user_id: uid, username: uname, item, bought: price }) });
-    bg.push(ownerLog(`🛒 **${uname}** bought **${item}** for ${gbp(price)} (#${row.id})`));
-    return reply(`✅ Logged **#${row.id} ${item}**, paid ${gbp(price)}.\nWhen it sells, type \`/sold\` and pick it from the list. Only you (and the server owner) can see your deals.`);
+    return await logBuy(uid, uname, String(opt(i, "item")).trim(), Number(opt(i, "price")), bg);
   }
   if (cmd === "sold") {
     const id = Number(opt(i, "deal")), price = Number(opt(i, "price")), costs = Number(opt(i, "costs") ?? 0);
@@ -222,12 +260,12 @@ async function handle(i: Any, bg: Promise<unknown>[]): Promise<Response> {
       (owed > 0 ? `${pct}% to the server: **${gbp(owed)}**` : "No profit, so nothing owed 👍") + `\nTotal you still owe: **${gbp(Math.max(o - p, 0))}**`);
   }
   if (cmd === "mydeals") {
-    const rows = await sb(`tracked_deals?select=*&user_id=eq.${uid}&order=bought_at.desc&limit=30`) ?? [];
-    if (!rows.length) return reply("You haven't logged anything yet. When you buy from a deal here, type `/bought`.");
+    const rows = await sb(`tracked_deals?select=*&user_id=eq.${uid}&order=bought_at.desc&limit=15`) ?? [];
+    if (!rows.length) return reply("You haven't logged anything yet. When you buy from a deal here, hold (phone) or right-click (PC) the card, then Apps → I bought this.");
     const [o, p] = await balance(uid);
     const lines = rows.map((r: Any) => r.sold === null ? `⏳ #${r.id} ${r.item}: paid ${gbp(r.bought)} (not sold yet)`
       : `✅ #${r.id} ${r.item}: ${gbp(r.bought)} → ${gbp(r.sold)}, profit ${gbp(r.profit)}, owed ${gbp(r.owed)}`);
-    return reply(`**Your deals**\n${lines.join("\n")}\n\nOwed in total ${gbp(o)} · paid ${gbp(p)} · **still owed ${gbp(Math.max(o - p, 0))}**`);
+    return reply(`**Your deals** · owed in total ${gbp(o)} · paid ${gbp(p)} · **still owed ${gbp(Math.max(o - p, 0))}**\n${lines.join("\n")}${rows.length === 15 ? "\n(the newest 15)" : ""}`);
   }
   if (cmd === "owed") {
     if (!isOwner(i)) return reply("This one is for the server owner.");
@@ -295,10 +333,9 @@ Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (req.method === "GET" || url.searchParams.get("mode")) {
     const mode = url.searchParams.get("mode");
+    if (mode && mode !== "health" && req.headers.get("x-owner-key") !== ((await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value ?? "-")) return json({ error: "owner key needed" }, 403);
     if (mode === "register") return json(await register());
     if (mode === "weekly") return json(await weekly().catch((e) => ({ ok: false, error: (e as Error).message })));
-    // live eBay look-ups cost calls, so testing /check by URL needs the owner key (SQL: public.owner_call)
-    if (mode === "check" && req.headers.get("x-owner-key") !== (await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value) return json({ error: "owner key needed" }, 403);
     if (mode === "check") return json({ text: await check(url.searchParams.get("item") ?? "", url.searchParams.get("price") ? Number(url.searchParams.get("price")) : null) });
     if (mode === "setup") return json(await setup().catch((e) => ({ ok: false, error: (e as Error).message })));
     if (mode === "health") {

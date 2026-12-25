@@ -102,6 +102,8 @@ Deno.serve(async (req) => {
       return Response.json({ mode, ok: rows.filter((r) => r.active).length, rows: rows.map((r) => `${r.domain}: ${r.active ? `${r.platform} ${r.products ?? "?"} [${r.collections}]` : r.note}`) });
     }
     const dry = mode === "dry", one = u.searchParams.get("domain");
+    if (mode !== "run") { const k = (await sb("bot_state?select=value&key=eq.owner_key"))?.[0]?.value; if (!k || req.headers.get("x-owner-key") !== k) return Response.json({ error: "owner key needed" }, { status: 403 }); }
+    else await sb("bot_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ key: "feeds_last_run", value: new Date().toISOString() }) });   // the heartbeat reads this: "no shop due" is fine, no run at all isn't
     const due = await sb(`shop_feeds?select=*&active=eq.true${one ? `&domain=eq.${one}` : `&or=(last_at.is.null,last_at.lt.${new Date(Date.now() - 4 * 3600e3).toISOString()})`}&order=last_at.asc.nullsfirst&limit=2`) ?? [];
     if (!due.length) return Response.json({ skipped: "no shop due" });
     // claim them first: if a huge shop runs out of CPU, the next run moves on instead of getting stuck on it (10 failures in a row = switched off)
