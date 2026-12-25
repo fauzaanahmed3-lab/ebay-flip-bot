@@ -5,11 +5,13 @@
 // Also (1) re-checks asking prices for two watched products an hour and nudges our sell prices up or down with the market, and
 // (2) ?mode=demand (owner key): how well a product sells in the UK, from eBay's own "sold" counters. Used to vet AliExpress ideas.
 // (4) every morning at 8:20 the trend finder looks for what's selling out in the UK, checks it on eBay and updates the in-stock list by itself.
+// (5) every 3 minutes in the day it looks at ONE product across the whole of eBay UK, cheapest first (the normal searches only see the newest 200):
+//   finds price drops and cheap ones nobody noticed. Each product gets a look about once a day (gem_watch.mkt_at). Test: ?mode=market&n=6
 // Modes: run (default) · dry (&all=1 = every search now; no posts, no writes) · demand · health
 // deno-lint-ignore-file no-explicit-any
 import * as L from "../ebay-scanner/logic.ts";
-import { askAi, askTrends, post } from "./shared.ts";
-import { clampAdj, cleanIdeas, due, Gem, ideaMatch, ideaNot, trendVerdict, listedMin, matchGem, maxBid, priceGem, Priced, quantile, RULES, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
+import { askAi, askTrends, greyCard, post } from "./shared.ts";
+import { clampAdj, cleanIdeas, due, Gem, ideaMatch, ideaNot, trendVerdict, listedMin, marketWindow, matchGem, maxBid, NO_CHARGER, priceGem, Priced, quantile, RULES, SOLD_OF_ASK, sellerOk, SWEEPS, Sweep, textCheck } from "./gems.ts";
 type Any = any;
 const SB_URL = Deno.env.get("SUPABASE_URL")!, SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
@@ -39,16 +41,16 @@ Deno.serve(async (req) => {
       const out = await demand(tk.t, (await req.json()).items ?? [], bump);
       await count(use); return Response.json({ mode, out, use });
     }
-    const m = now.getUTCMinutes(), tracking = !dry && (m === 12 || m === 42), trending = mode === "trends" || (!dry && hour === 8 && m === 20);
-    const jobs: Sweep[] = u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, m, fast);
-    if (!jobs.length && !tracking && !trending && mode !== "auctions" && !(hour >= 17 && hour < 23 && m === 11)) return Response.json({ skipped: "nothing due" });
+    const m = now.getUTCMinutes(), marketN = mode === "market" ? Math.min(12, Number(u.searchParams.get("n") ?? 6)) : !dry && hour >= 7 && hour < 23 && m % 3 === 2 ? (fast ? 3 : 1) : 0, tracking = !dry && (m === 12 || m === 42), trending = mode === "trends" || (!dry && hour === 8 && m === 20);
+    const jobs: Sweep[] = mode === "market" ? [] : u.searchParams.get("all") === "1" ? SWEEPS : due(SWEEPS, hour, m, fast);
+    if (!jobs.length && !marketN && !tracking && !trending && mode !== "auctions" && !(hour >= 17 && hour < 23 && m === 11)) return Response.json({ skipped: "nothing due" });
     const used = (await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`))?.[0]?.calls ?? 0;
     if (used >= (fast ? limit * 0.94 : cfg.dayStop)) return Response.json({ skipped: `eBay calls low (${used})` });
     if (trending) {
       const t = await trends(tk.t, JSON.parse(st.engine_channels ?? "{}").trends, dry && u.searchParams.get("post") !== "1", Number(u.searchParams.get("seeds") ?? 3), bump, log).catch((e) => { log.push(`trends: ${e.message}`); return null; });
-      if (mode === "trends" || !jobs.length) { await count(use); return Response.json({ mode, t, use, log }); }
+      if (mode === "trends" || (!jobs.length && !marketN)) { await count(use); return Response.json({ mode, t, use, log }); }
     }
-    if (tracking) { await track(tk.t, bump, log).catch((e) => log.push(`track: ${e.message}`)); if (!jobs.length) { await count(use); return Response.json({ mode, tracked: true, log }); } }
+    if (tracking) { await track(tk.t, bump, log).catch((e) => log.push(`track: ${e.message}`)); if (!jobs.length && !marketN) { await count(use); return Response.json({ mode, tracked: true, log }); } }
     const gems: Gem[] = (await sb("gem_watch?select=*&active=eq.true&order=sort.asc") ?? []).map((g: Gem) => ({ ...g, typical: Math.round(Number(g.typical) * Number(g.adj ?? 1)) }));
     if (mode === "health") return Response.json({ ok: true, gems: gems.length, jobs: jobs.map((j) => j.id), used, limit });
     const eb = async (url: string) => { bump("ebay"); return await fetch(`https://api.ebay.com${url}`, { headers: { Authorization: `Bearer ${tk.t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) }); };
@@ -60,26 +62,46 @@ Deno.serve(async (req) => {
     }
     // 1. search + match + price
     type C = { item: Any; g: Gem; p: Priced };
-    const cands: C[] = [], stats: Record<string, Any> = {};
+    const cands: C[] = [], stats: Record<string, Any> = {}, live = new Map<string, { ids: Set<string>; oldest: number }>();
     await Promise.all(jobs.map(async (s) => {
       const p = new URLSearchParams({ filter: `buyingOptions:{FIXED_PRICE},conditions:{NEW|USED},itemLocationCountry:GB,price:[${s.lo}..${s.hi}],priceCurrency:GBP`, sort: "newlyListed", limit: "200" });
       if (s.q) p.set("q", s.q); if (s.cat) p.set("category_ids", s.cat);
       const r = await eb(`/buy/browse/v1/item_summary/search?${p}`);
       if (!r.ok) { log.push(`⚠️ ${s.id}: eBay HTTP ${r.status}`); await r.body?.cancel(); return; }
-      const items = (await r.json()).itemSummaries ?? []; const x = stats[s.id] = { listings: items.length, matched: 0, deals: 0, offers: 0, oldest_min: items.length ? listedMin(items[items.length - 1]) : null };
+      const items = (await r.json()).itemSummaries ?? []; const x: Any = stats[s.id] = { listings: items.length, matched: 0, deals: 0, offers: 0, oldest_min: items.length ? listedMin(items[items.length - 1]) : null };
+      live.set(s.id, { ids: new Set(items.map((i: Any) => i.itemId)), oldest: items.length === 200 ? Date.parse(items[199].itemCreationDate ?? "") : 0 });
       for (const item of items) {
+        if (String(item.conditionId ?? "") === "7000") continue;                 // "for parts" slips through the USED filter: don't pay a lookup for it
         const g = matchGem(gems, s.id, item.title ?? ""); if (!g) continue; x.matched++;
-        const pr = priceGem(g, item); if (!pr.verdict) continue;
+        const pr = priceGem(g, item); if (!pr.verdict) { (x.why ??= {})[pr.why] = (x.why[pr.why] ?? 0) + 1; continue; }
         if (!sellerOk(item)) { x.weak = (x.weak ?? 0) + 1; continue; }
         x[pr.verdict + "s"]++; cands.push({ item, g, p: pr });
       }
     }));
+    // 1b. whole-market look at the product(s) we checked longest ago
+    if (marketN) {
+      const next = [...gems].sort((a: Any, b: Any) => String(a.mkt_at ?? "").localeCompare(String(b.mkt_at ?? ""))).slice(0, marketN);
+      if (!dry) await sb(`gem_watch?id=in.(${encodeURIComponent(next.map((g) => `"${g.id}"`).join(","))})`, { method: "PATCH", body: JSON.stringify({ mkt_at: now.toISOString() }) });
+      const x: Any = stats.market = { items: next.map((g) => g.id).join(","), listings: 0, matched: 0, deals: 0, offers: 0 };
+      await Promise.all(next.map(async (g) => {
+        const w = marketWindow(g); if (w.hi <= w.lo) return;
+        const p = new URLSearchParams({ q: g.sold_query ?? g.name, filter: `buyingOptions:{FIXED_PRICE},conditions:{NEW|USED},itemLocationCountry:GB,price:[${w.lo}..${w.hi}],priceCurrency:GBP`, sort: "price", limit: "100" });
+        const r = await eb(`/buy/browse/v1/item_summary/search?${p}`); if (!r.ok) { log.push(`⚠️ market ${g.id}: eBay HTTP ${r.status}`); await r.body?.cancel(); return; }
+        for (const item of (await r.json()).itemSummaries ?? []) {
+          x.listings++; if (String(item.conditionId ?? "") === "7000") continue;
+          const hit = matchGem([g], null, item.title ?? ""); if (!hit) continue; x.matched++;
+          const pr = priceGem(hit, item, true); if (!pr.verdict || !sellerOk(item)) continue;
+          x[pr.verdict + "s"]++; if (!cands.some((c) => c.item.itemId === item.itemId)) cands.push({ item, g: hit, p: pr });
+        }
+      }));
+    }
     // 2. only new ones (or £5+ cheaper than last time)
-    let fresh = cands;
+    let fresh = cands; const before = new Map<string, number>();
     if (cands.length) {
       const ids = cands.map((c) => `"${c.item.itemId}"`).join(",");
       const old = new Map<string, number>((await sb(`gem_seen?select=item_id,all_in&item_id=in.(${encodeURIComponent(ids)})`) ?? []).map((r: Any) => [r.item_id, Number(r.all_in)]));
       fresh = cands.filter((c) => !old.has(c.item.itemId) || c.p.allIn <= old.get(c.item.itemId)! - 5);
+      for (const c of fresh) if (old.has(c.item.itemId)) before.set(c.item.itemId, old.get(c.item.itemId)!);
     }
     fresh.sort((a, b) => (a.p.verdict === b.p.verdict ? b.p.profit - a.p.profit : a.p.verdict === "deal" ? -1 : 1));
     // 3. full text + AI, best first
@@ -88,28 +110,49 @@ Deno.serve(async (req) => {
     const twins = new Set<string>();
     for (const { item, g, p } of fresh.slice(0, LOOKUPS)) {
       if (posts >= POSTS && !dry) break;                    // the rest stay unseen and come next run
-      // one card is enough when a shop lists the same thing at the same price in several colours
-      const place = item.itemLocation?.postalCode ?? item.itemLocation?.city ?? "", twin = `${g.id}|${place}|${p.allIn}`;
-      const again = twins.has(twin) || (!!place && !!(await sb(`gem_seen?select=item_id&gem_id=eq.${encodeURIComponent(g.id)}&location=eq.${encodeURIComponent(place)}&all_in=eq.${p.allIn}&status=eq.posted&updated_at=gte.${new Date(Date.now() - 72 * 3600e3).toISOString()}&limit=1`).catch(() => null))?.length);
-      if (again) { if (!dry) await save(item, g, p, "rejected", "same seller, same price, already posted", null); continue; }
+      // one card per seller and product every 3 days, unless it's £10+ cheaper than the last one
+      const place = item.itemLocation?.postalCode ?? "", twin = `${g.id}|${item.seller?.username ?? place}`;
+      const last = place ? (await sb(`gem_seen?select=all_in&gem_id=eq.${encodeURIComponent(g.id)}&location=eq.${encodeURIComponent(place)}&status=eq.posted&updated_at=gte.${new Date(Date.now() - 72 * 3600e3).toISOString()}&order=all_in.asc&limit=1`).catch(() => null))?.[0] : null;
+      const again = twins.has(twin) || (!!last && p.allIn > Number(last.all_in) - 10);
+      if (again) { if (!dry) await save(item, g, p, "rejected", "same seller, already posted", null); continue; }
       const r = await eb(`/buy/browse/v1/item/${encodeURIComponent(item.itemId)}`);
       if (!r.ok) { await r.body?.cancel(); if (r.status !== 404) log.push(`item HTTP ${r.status}`); if (r.status === 404 && !dry) await save(item, g, p, "rejected", "already gone", null); continue; }
       const d = await r.json();
       let why = L.ended(d) ? "already gone" : textCheck(d), ai: { ok: boolean; why: string } | null = null;
       if (!why) { ai = await askAi(g, item.title, L.listingText(d), bump, log); if (ai && !ai.ok) why = `AI: ${ai.why}`; }
-      const age = listedMin(item), ping = !why && p.verdict === "deal" && !!ai && age !== null && age <= RULES.pingFreshMin;
+      const noCh = !why && NO_CHARGER.test(L.norm(L.listingText(d)));
+      if (noCh) { p.profit -= 12; if (p.verdict === "deal" && p.profit < Number(g.min_profit) * 0.75) why = "no charger, and too little profit left after buying one"; }
+      const age = listedMin(item), was = before.get(item.itemId) ?? null, ping = !why && p.verdict === "deal" && !!ai && age !== null && (age <= RULES.pingFreshMin || was !== null);
       let msg: string | null = null;
-      if (!why && !dry && ch) { msg = await post(ch, card(item, d, g, p, !!ai, age, ping ? role : null), log); if (msg) posts++; }
+      if (!why && !dry && ch) { msg = await post(ch, card(item, d, g, p, !!ai, age, ping ? role : null, was, noCh), log); if (msg) posts++; }
       if (!why) twins.add(twin);
       if (!dry) await save(item, g, p, why ? "rejected" : "posted", why ?? ai?.why ?? "not AI-checked", msg);
       out.push({ title: item.title, gem: g.name, verdict: p.verdict, all_in: p.allIn, offer: p.offer, profit: p.profit, collection: p.collection, listed_min: age, result: why ?? "post", ping, url: item.itemWebUrl?.split("?")[0] });
     }
+    if (!dry) await goneCheck(tk.t, gems, live, bump, log).catch((e) => log.push(`gone: ${e.message}`));
     await count(use);
     if (!dry) await sb("bot_state", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ key: "gem_last_run", value: JSON.stringify({ at: now.toISOString(), stats, posted: posts, log }) }) });
     return Response.json({ mode, stats, found: cands.length, fresh: fresh.length, out, use, log });
   } catch (e) { return Response.json({ error: (e as Error).message, log }, { status: 500 }); }
 });
 
+// Which posted cards have sold? The searches above already list everything still for sale, so a card that is missing from its own search has probably gone:
+// one item call confirms it, then the card turns grey. Cards too old for the search window get one call a day. About 10-30 eBay calls a day in all.
+async function goneCheck(token: string, gems: Gem[], live: Map<string, { ids: Set<string>; oldest: number }>, bump: (k: string) => void, log: string[]) {
+  const mine = gems.filter((g) => live.has(g.sweep)).map((g) => `"${g.id}"`); if (!mine.length) return;
+  const rows = (await sb(`gem_seen?select=item_id,gem_id,msg_id,listed_at,first_seen,checked_at&status=eq.posted&gone_at=is.null&msg_id=not.is.null&gem_id=in.(${encodeURIComponent(mine.join(","))})&first_seen=gte.${new Date(Date.now() - 7 * 86400e3).toISOString()}&order=checked_at.asc.nullsfirst&limit=60`)) ?? [];
+  const now = Date.now(), sweep = new Map(gems.map((g) => [g.id, g.sweep]));
+  const check = rows.filter((r: Any) => { const l = live.get(sweep.get(r.gem_id)!)!, seen = Date.parse(r.checked_at ?? r.first_seen);
+    if (l.ids.has(r.item_id)) return false;
+    return now - seen > (Date.parse(r.listed_at ?? "") > l.oldest ? (r.checked_at ? 6 * 3600e3 : 20 * 60000) : 24 * 3600e3); }).slice(0, 3);
+  for (const r of check) {
+    bump("ebay"); const q = await fetch(`${EB}/item/${encodeURIComponent(r.item_id)}`, eh(token)), d = q.ok ? await q.json() : (await q.body?.cancel(), null);
+    if (!q.ok && q.status !== 404) continue;
+    const gone = q.status === 404 || L.ended(d), at = new Date().toISOString();
+    await sb(`gem_seen?item_id=eq.${encodeURIComponent(r.item_id)}`, { method: "PATCH", body: JSON.stringify({ checked_at: at, ...(gone ? { gone_at: at } : {}) }) });
+    if (gone) { await greyCard(r.msg_id, Math.round((now - Date.parse(r.first_seen)) / 3600e3)); log.push(`gone: ${r.gem_id}`); }
+  }
+}
 const count = (use: Record<string, number>) => sb("rpc/bump_usage", { method: "POST", body: JSON.stringify({ p_day: usageDay(), p_rows: Object.entries(use).map(([name, calls]) => ({ name, calls, limited: 0 })) }) }).catch(() => {});
 const EB = "https://api.ebay.com/buy/browse/v1", eh = (t: string) => ({ headers: { Authorization: `Bearer ${t}`, "X-EBAY-C-MARKETPLACE-ID": "EBAY_GB" }, signal: AbortSignal.timeout(15000) });
 
@@ -152,10 +195,12 @@ async function track(token: string, bump: (k: string) => void, log: string[]) {
     const p = new URLSearchParams({ q: r.sold_query ?? r.name, limit: "100", filter: `buyingOptions:{FIXED_PRICE},conditions:{${cond}},itemLocationCountry:GB,price:[${Math.round(price * 0.45)}..${Math.round(price * 2)}],priceCurrency:GBP` });
     bump("ebay"); const res = await fetch(`${EB}/item_summary/search?${p}`, eh(token)); if (!res.ok) { await res.body?.cancel(); continue; }
     const re = new RegExp(r.match), no = r.not_match ? new RegExp(r.not_match) : null;
-    const asks = ((await res.json()).itemSummaries ?? []).filter((i: Any) => { const t = L.norm(i.title ?? "").replace(/[-_/]/g, " ").replace(/\s+/g, " "); return re.test(t) && !(no && no.test(t)); })
+    const asks = ((await res.json()).itemSummaries ?? []).filter((i: Any) => { const t = L.norm(i.title ?? "").replace(/[-_/]/g, " ").replace(/\s+/g, " "); return re.test(t) && !(no && no.test(t)) && (table !== "gem_watch" || !!matchGem([r], null, i.title ?? "")); })
       .map((i: Any) => Number(i.price?.value ?? 0) + Number(i.shippingOptions?.[0]?.shippingCost?.value ?? 0)).filter((x: number) => x > 0).sort((a: number, b: number) => a - b);
-    const now = quantile(asks, 0.25), base = Number(r.ask_base ?? 0), ok = asks.length >= 6, adj = ok && base > 0 ? clampAdj(now, base) : Number(r.adj ?? 1);
-    await sb(`${table}?id=eq.${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify({ ask_at: new Date().toISOString(), ask_n: asks.length, ...(ok ? { ask_now: now, ...(base > 0 ? { adj } : { ask_base: now, adj: 1 }) } : {}) }) });
+    const now = quantile(asks, 0.25), base = Number(r.ask_base ?? 0), ok = asks.length >= 6;
+    // we can't sell for more than the cheap end of what's on eBay right now: cap our price there (never lower than 25% off, for odd results)
+    const cap = asks.length >= 10 ? Math.min(1, Math.max(0.75, now / Number(price))) : 1, adj = ok ? Math.round(Math.min(base > 0 ? clampAdj(now, base) : 1, cap) * 1000) / 1000 : Number(r.adj ?? 1);
+    await sb(`${table}?id=eq.${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify({ ask_at: new Date().toISOString(), ask_n: asks.length, ...(ok ? { ask_now: now, adj, ...(base > 0 ? {} : { ask_base: now }) } : {}) }) });
     log.push(`📈 ${r.name}: asking ~£${Math.round(now)} (${asks.length} listed)${base ? `, was £${Math.round(base)}` : ""}`);
   }
 }
@@ -194,7 +239,7 @@ async function trends(token: string, ch: string | undefined, quiet: boolean, see
   if (quiet) return res;
   const nowIso = new Date().toISOString();
   await sb(`restock_watch?id=like.auto_*&checked_at=lt.${new Date(Date.now() - 21 * 86400e3).toISOString()}`, { method: "PATCH", body: JSON.stringify({ active: false }) });
-  if (buy.length) await sb("restock_watch?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(buy.map((r) => ({ id: `auto_${r.i.q.replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`, name: r.i.name, match: ideaMatch(r.i), not_match: ideaNot(r.i), rrp: r.i.shop, resale: r.f.p25, post: r.i.shop >= 300 ? 12 : r.i.shop >= 80 ? 7 : 4, sold_query: r.i.q, sort: 400, active: true, checked_at: nowIso, kind: "stock", buy_max: r.v.buyMax, min_profit: 15, note: "Found by the trend finder from asking prices. Check eBay sold prices before you buy." }))) });
+  if (buy.length) await sb("restock_watch?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(buy.map((r) => ({ id: `auto_${r.i.q.replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`, name: r.i.name, match: ideaMatch(r.i), not_match: ideaNot(r.i), rrp: r.i.shop, resale: Math.round(r.f.p25 * SOLD_OF_ASK), post: r.i.shop >= 300 ? 12 : r.i.shop >= 80 ? 7 : 4, sold_query: r.i.q, sort: 400, active: true, checked_at: nowIso, kind: "stock", buy_max: r.v.buyMax, min_profit: 15, note: "Found by the trend finder from asking prices. Check eBay sold prices before you buy." }))) });
   if (ch && (buy.length || maybe.length || moved.length)) await post(ch, { allowed_mentions: { parse: [] }, flags: 4096, embeds: [{ title: `📈 What's hot today · ${day}`, color: 0xE67E22, description: [
     buy.length ? `__**Worth buying at shop price**__ (now on the in-stock pings)\n${buy.map(line).join("\n\n")}` : "Nothing new passed the profit check today.",
     maybe.length ? `__**Only worth it on a discount**__\n${maybe.map(line).join("\n\n")}` : "",
@@ -223,7 +268,7 @@ async function save(item: Any, g: Gem, p: Priced, status: string, reason: string
   await sb("gem_seen?on_conflict=item_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ item_id: item.itemId, gem_id: g.id, title: String(item.title ?? "").slice(0, 200), url: item.itemWebUrl?.split("?")[0] ?? null,
     all_in: p.allIn, offer: p.offer, profit: p.profit, verdict: p.verdict, status, reason, msg_id: msg, collection: p.collection, location: item.itemLocation?.postalCode ?? item.itemLocation?.city ?? null, listed_at: item.itemCreationDate ?? null, updated_at: new Date().toISOString() }) });
 }
-function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number | null, role: string | null) {
+function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number | null, role: string | null, was: number | null, noCh: boolean) {
   const url = item.itemWebUrl?.split("?")[0], id = String(item.itemId).split("|")[1], deal = p.verdict === "deal", s = d.seller ?? item.seller ?? {};
   const sold = `https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(g.sold_query ?? g.name)}&LH_Sold=1&LH_Complete=1&LH_BIN=1&LH_PrefLoc=1&LH_ItemCondition=3000`;
   const pay = `https://pay.ebay.co.uk/rxo?action=create&rypsvc=true&pagename=ryp&item=${id}&TransactionId=-1`;
@@ -238,11 +283,12 @@ function card(item: Any, d: Any, g: Gem, p: Priced, aiOk: boolean, age: number |
         { name: "Used ones sell for", value: `~${money(Number(g.typical))}\n(sold prices checked ${new Date(g.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`, inline: true },
         { name: "Profit", value: `**~${money(p.profit)}**\n(after fees + ~£${g.post} postage)`, inline: true },
         { name: "Seller", value: `${s.feedbackPercentage ?? "?"}% (${s.feedbackScore ?? "?"})${s.sellerAccountType ? ` · ${String(s.sellerAccountType).toLowerCase()}` : ""}${where ? ` · 📍 ${where}` : ""}`, inline: false },
-        ...(g.note ? [{ name: "Check first", value: g.note, inline: false }] : []),
+        ...(was !== null ? [{ name: "📉 Price dropped", value: `Was ${money(was)}, now ${money(p.allIn)}.`, inline: false }] : []),
+        ...(g.note || noCh || (age ?? 0) > 21 * 1440 ? [{ name: "Check first", value: [noCh ? "No charger: about £12 for one is already taken off the profit." : "", (age ?? 0) > 21 * 1440 ? `Listed ${Math.round((age ?? 0) / 1440)} days ago, so read it carefully, ask what's wrong with it, and try a lower offer.` : "", g.note ?? ""].filter(Boolean).join("\n"), inline: false }] : []),
         { name: "Links", value: `[Listing](${url})${deal ? ` · [⚡ Checkout](${pay})` : ""} · [Sold prices](${sold})`, inline: false },
       ],
       ...(item.image?.imageUrl ? { thumbnail: { url: item.image.imageUrl } } : {}),
-      footer: { text: `${age === null ? "" : age < 120 ? `Listed ${age} min ago · ` : `Listed ${Math.round(age / 60)}h ago · `}${aiOk ? "🤖 AI read the listing" : "⚠️ not AI-checked, read it carefully"}` }, timestamp: new Date().toISOString(),
+      footer: { text: `${age === null ? "" : age < 120 ? `Listed ${age} min ago · ` : age < 2880 ? `Listed ${Math.round(age / 60)}h ago · ` : `Listed ${Math.round(age / 1440)} days ago · `}${aiOk ? "🤖 AI read the listing" : "⚠️ not AI-checked, read it carefully"}` }, timestamp: new Date().toISOString(),
     }],
   };
 }

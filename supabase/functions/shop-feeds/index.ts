@@ -126,7 +126,11 @@ Deno.serve(async (req) => {
         out.push({ shop: s.domain, title: h.i.title, price: h.i.price, name: h.name, profit: h.profit, result: why ?? "post" });
       }
       // price cuts and first-seen bargains (new items only) go to the deal engine to be priced on eBay
-      const ch = changes(items, s.prices ?? null), taken = new Set(hits.map((h) => h.i.id)), cut = ch.drops.filter((i) => !i.used && !taken.has(i.id)).slice(0, 5), bar = ch.bargains.filter((i) => !taken.has(i.id)).slice(0, 12);
+      const ch = changes(items, s.prices ?? null), taken = new Set(hits.map((h) => h.i.id));
+      // one size/colour per product, and whatever doesn't fit this time keeps its old price so the next visit still sees the cut
+      const one = (a: Item[]) => { const u = new Set<string>(); return a.filter((i) => { const k = i.url.split("?")[0]; return !taken.has(i.id) && !u.has(k) && !!u.add(k); }); };
+      const cuts = one(ch.drops.filter((i) => !i.used)), cut = cuts.slice(0, 8), bar = one(ch.bargains).slice(0, 12);
+      for (const i of cuts.slice(8, 60)) ch.now[i.id.slice(i.id.indexOf(":") + 1)] = i.was!;
       const row = (i: Item, stage: string, reason: string) => { const d = deal(i, s); return { id: d.id, source: d.source, title: d.title, link: d.link, merchant: d.merchant, price: d.price, category: d.category, posted_at: d.posted_at, stage, reason, ai: { deal: d } }; };
       const rows = [...cut.map((i) => row(i, "pending_ai", `shop price cut from £${i.was}`)), ...bar.map((i) => row(i, "scout", `shop sale price, was £${i.was}`))];
       if (!dry && rows.length) await sb("shop_deals?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(rows) });

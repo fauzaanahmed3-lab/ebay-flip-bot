@@ -144,7 +144,7 @@ async function readHotUKDeals(): Promise<Deal[]> {
     const title = tag("title");
     const desc = strip(tag("description")).slice(0, 700);
     const link = tag("link") || tag("guid");             // the id keeps the raw link (same ids as before v13)
-    const priceText = merch?.[2] ?? title.match(/£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? "";
+    const priceText = merch?.[2] ?? title.match(/£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? desc.match(/^£\s?[\d,]+(?:\.\d\d)?/)?.[0] ?? "";
     const p = priceText.match(/[\d,]+(?:\.\d+)?/)?.[0];
     const price = /free/i.test(priceText) ? 0 : p ? Number(p.replace(/,/g, "")) : null;
     const pub = tag("pubDate");
@@ -218,6 +218,7 @@ const TECH = new RegExp([
   "rtx", "radeon", "\\brx ?\\d{4}", "graphics card", "gpu", "ryzen", "\\bintel core", "ssd", "nvme", "\\bram\\b", "ddr5",
   "monitor", "laptop", "macbook", "chromebook", "ipad", "tablet", "kindle", "smartwatch", "watch \\d", "garmin", "fitbit", "apple watch",
   "controller", "dualsense", "keyboard", "\\bmouse\\b", "cooler", "\\baio\\b", "\\bcpu\\b", "motherboard", "\\bpsu\\b", "power supply", "\\bwatts?\\b.*\\b(gold|platinum)\\b",
+  "dash ?cam", "sonos", "\\bxps\\b", "surface pro", "thinkpad", "fujifilm", "\\bx100vi\\b", "powershot", "philips hue", "wheelbase",
   "dyson", "gopro", "dji", "drone", "camera", "lens", "projector", "\\btv\\b", "oled", "router", "mesh", "nas\\b", "e-?reader",
 ].join("|"));
 const JUNK = new RegExp([
@@ -250,7 +251,7 @@ function gate(d: Deal): string | null {
   if (d.kind === "money") return null;
   if (d.glitchWords || d.source === "hot") return d.price !== null && d.price < 15 ? "price error but too cheap to resell" : null;
   if (MORE.test(t) && !TECH.test(t.replace(/smart/g, ""))) {
-    if (MORE_NO.test(t)) return "not resellable";
+    if (MORE_NO.test(t) && !/\blego\b(?!.*\bbook\b)/.test(t)) return "not resellable";
     if (d.price !== null && d.price < CFG.moreMin) return `under £${CFG.moreMin}`;
     return null;
   }
@@ -363,7 +364,13 @@ async function aiRead(deals: Deal[]): Promise<{ reads: Map<string, Read>; model:
       rrp: Number(x.rrp ?? 0) || Number(d.was ?? 0), size: String(x.size ?? "medium"), glitch: !!x.glitch, kind: String(x.kind ?? "tech"),
     });
   }
-  for (const r of out.values()) ramFix(r);
+  for (const d of deals) {
+    const r = out.get(d.id); if (!r) continue;
+    const want = norm([r.ebay_query, r.product, ...r.must].join(" "));
+    r.not = r.not.filter((m) => !want.includes(m));
+    if (r.condition === "new" && REFURB.test(norm(d.title))) r.condition = "refurb";
+    ramFix(r);
+  }
   return { reads: out, model: res.model };
 }
 // Desktop RAM is bought by size and type, not brand: always price "32GB DDR5" as a group (the AI picks too narrow a search)
@@ -379,6 +386,8 @@ function ramFix(r: Read) {
 // v13: only rejects outright on what the AI said. The "% under normal price" rule is a budget saver, used when eBay calls run low.
 function mathsGate(d: Deal, a: Read, tight = false): string | null {
   if (!a.keep) return `AI: ${a.why || "not wanted"}`;
+  if (a.kind === "other" && !d.glitchWords) return "not tech, LEGO, tools or home";
+  if (SALE.test(norm(d.title)) && !a.must.every((m) => norm(d.title).includes(m))) return "sale announcement, not one product";
   if (!a.ebay_query) return "AI gave no search";
   if (!(a.price > 0)) return "no price";
   const src = norm(`${d.title} ${d.desc}`);
@@ -392,7 +401,9 @@ function mathsGate(d: Deal, a: Read, tight = false): string | null {
   if (a.price > a.rrp * CFG.mathsGate) return `only ${Math.round((1 - a.price / a.rrp) * 100)}% under normal (${money(a.rrp)})`;
   return null;
 }
-const shortage = (d: Deal, a: Read) => SHORTAGE.test(norm(`${d.title} ${a.product}`));
+const SALE = /\b(sale|deals|offers|savings)\b.{0,30}\b(live|now|on now)\b|\b(big|biggest|winter|christmas|new year|boxing day|january) (epic )?(sale|deals|offers)\b/;
+const WHOLE = /\b(laptop|notebook|macbook|imac|chromebook|all-in-one|mini pc|desktop pc|gaming pc|tablet|motherboard|controller|dualsense|headset|copilot|galaxy book\d*)\b/;
+const shortage = (d: Deal, a: Read) => { const t = norm(`${d.title} ${a.product}`); return SHORTAGE.test(t) && !WHOLE.test(t); };
 
 // ---------------- console restocks (hand-set prices, no AI, no eBay call: the fastest path) ----------------
 // kind "console" (default) · "season" = stock up now, sell in a heatwave etc. · "drop" = limited release at shop price. buy_max / min_profit / note are per row.
@@ -447,6 +458,8 @@ async function ebayCallsToday(): Promise<number> {
   const rows = await sb(`api_usage?select=calls&name=eq.ebay&day=eq.${usageDay()}`);
   return rows?.[0]?.calls ?? 0;
 }
+const REFURB = /\b(refurb\w*|renewed|good as new|like new|open box|pre-?owned|used - |\(used)/;
+const has = (t: string, m: string) => /^\d{1,2}$/.test(m) ? new RegExp(`(?<![a-z0-9])${m}(?![a-z0-9])`).test(t) : t.includes(m);
 const JUNK_LISTING = /\b(case|cover|box only|empty box|faulty|spares|parts|repair|broken|cracked|replacement|screen protector|cable|charger|read desc|untested|for parts|dummy|manual only)\b/;
 
 type Check = { resale: number; n: number; low: number; median: number; query: string; sold_url: string; capped?: boolean; from_book?: string };
@@ -465,8 +478,8 @@ async function ebayCheck(token: string, a: Read): Promise<Check> {
   const prices: number[] = [];
   for (const it of items) {
     const t = norm(String(it.title ?? ""));
-    if (a.must.length && !a.must.every((m) => t.includes(m))) continue;
-    if (a.not.some((m) => m && t.includes(m))) continue;
+    if (a.must.length && !a.must.every((m) => has(t, m))) continue;
+    if (a.not.some((m) => m && has(t, m))) continue;
     if (JUNK_LISTING.test(t)) continue;
     const p = Number(it.price?.value ?? 0) + Number(it.shippingOptions?.[0]?.shippingCost?.value ?? 0);
     if (p > 0) prices.push(p);
@@ -497,7 +510,7 @@ function mkeyOf(a: { condition: string; ebay_query: string }): string | null {
   return toks.length ? `${a.condition === "new" ? "new" : "used"}|${toks.join(" ")}` : null;
 }
 const ageDays = (iso: string) => (Date.now() - new Date(iso).getTime()) / 86400000;
-const isFresh = (r: BookRow) => ageDays(r.checked_at) < (r.hits >= CFG.bookHotHits ? CFG.bookHotDays : CFG.bookFreshDays);
+const isFresh = (r: BookRow) => r.n > 0 && ageDays(r.checked_at) < (r.hits >= CFG.bookHotHits ? CFG.bookHotDays : CFG.bookFreshDays);
 type Book = { byKey: Map<string, BookRow>; byM: Map<string, BookRow> };
 async function loadBook(reads: Read[]): Promise<Book> {
   const byKey = new Map<string, BookRow>(), byM = new Map<string, BookRow>();
@@ -547,12 +560,13 @@ function laneOf(a: Read, d: Deal, c: Check, p: ReturnType<typeof profitOf>): { l
   const thin = c.n < CFG.minListings;
   const big = p.privateP >= CFG.flipProfit && p.privateP >= p.cost * CFG.flipRoi;
   if (c.n === 0) return { lane: null, why: "no matching eBay listings" };
-  if ((a.glitch || d.glitchWords) && p.privateP >= CFG.flipProfit && c.n >= 3) return { lane: "error", why: "suspected price error" };
+  const looksWrong = a.glitch && a.condition === "new" && a.rrp > 0 && a.price <= a.rrp * 0.4 && c.n >= 5;
+  if ((d.glitchWords ? c.n >= 3 : looksWrong) && p.privateP >= CFG.flipProfit) return { lane: "error", why: "suspected price error" };
   if (thin) return { lane: null, why: `thin market (${c.n} listings): price not trustworthy` };
   if (big) return { lane: isTech(a) ? "flip" : "more", why: "profit clears the bar" };
   // memory-shortage items: thinner % but they sell fast and in quantity
   if (shortage(d, a) && p.privateP >= CFG.flipProfit && c.n >= 8) return { lane: "flip", why: "shortage item, solid profit" };
-  if (p.privateP >= CFG.watchProfit) return { lane: isTech(a) ? "watch" : "more_watch", why: "small profit" };
+  if (p.privateP >= CFG.watchProfit && p.privateP >= p.cost * 0.1) return { lane: isTech(a) ? "watch" : "more_watch", why: "small profit" };
   return { lane: null, why: `profit ${money(p.privateP)}` };
 }
 
@@ -597,7 +611,7 @@ function card(d: Deal, a: Read, c: Check, p: ReturnType<typeof profitOf>, lane: 
   // 3.5x the price with nobody calling it a glitch is usually the wrong product: show it, don't ping
   const tooGood = c.resale > p.cost * 3.5 && !d.glitchWords && !d.heat;
   if (tooGood) fields.splice(3, 0, { name: "⚠️ Looks too good", value: "Make sure the shop's item is exactly the one in the eBay sold prices.", inline: false });
-  const ping = !!L.ping && !test && !tooGood, pg = L.ping ? pingOf(L.ping) : null;
+  const ping = !!L.ping && !test && !tooGood && (c.n >= 8 || d.glitchWords), pg = L.ping ? pingOf(L.ping) : null;
   return {
     content: ping ? `${pg!.text} ${L.head}: ${a.product} · ${money(p.privateP)} profit` : (test ? "🧪 Test card (not a real alert)" : undefined),
     allowed_mentions: ping ? pg!.allowed : { parse: [] },
@@ -725,7 +739,7 @@ async function scoutIfDue(log: string[]) {
   if (Number.isFinite(last) && Date.now() - last < CFG.scoutEveryMin * 60000) return;
   await setState("engine_scout_at", new Date().toISOString());
   const rows: { id: string; ai: { deal: Deal }; reason: string }[] = (await sb(`shop_deals?select=id,ai,reason&stage=eq.scout&order=first_seen.desc&limit=${CFG.scoutBatch}`)) ?? [];
-  if (rows.length < 4) return;
+  if (!rows.length) return;
   const picks = await scoutPick(rows.map((r) => r.ai.deal));
   if (!picks) return;                                       // AI busy: the rows wait for the next look
   const now = new Date().toISOString(), yes = new Set(picks.slice(0, 12));
@@ -793,7 +807,7 @@ async function getPrice(a: Read, book: Book, token: string | null, canCall: bool
     if (save && CFG.useBook) await saveBook(a, c).catch(() => {});
     return { c, src: "ebay" };
   }
-  if (CFG.useBook && row) return { c: fromBook(row), src: "stale_book", key: row.key };
+  if (CFG.useBook && row && row.n > 0) return { c: fromBook(row), src: "stale_book", key: row.key };
   return null;
 }
 
@@ -807,7 +821,7 @@ async function routeAndPost(d: Deal, a: Read, c0: Check, opts: { post: boolean; 
   const c = { ...c0 };
   // new items: eBay buyers won't pay much over the shop price, so asking prices above ~RRP+15% are not trusted.
   // Not for memory-shortage items (they really do sell over the old shop price) or when the AI's shop price is below today's price.
-  if (a.condition === "new" && a.rrp > a.price && c.resale > a.rrp * 1.15 && !shortage(d, a)) { c.resale = Math.round(a.rrp * 1.15); c.capped = true; }
+  if (a.condition === "new" && a.rrp >= a.price && c.resale > a.rrp * 0.95 && !shortage(d, a)) { c.resale = Math.round(a.rrp * 0.95); c.capped = true; }
   const p = profitOf(a, c);
   let { lane, why } = laneOf(a, d, c, p);
   let lego: Lego | null = null;
@@ -983,8 +997,9 @@ async function refreshBook(token: string, budget: number, log: string[]) {
   let n = Math.min(CFG.bookRefreshPerRun, budget, CFG.bookRefreshPerDay - done);
   if (n <= 0) return;
   const oldest = new Date(Date.now() - CFG.bookHotDays * 86400000).toISOString();
+  const old = new Date(Date.now() - CFG.bookFreshDays * 86400000).toISOString();
   const window = new Date(Date.now() - CFG.bookRefreshWindowDays * 86400000).toISOString();
-  const rows: BookRow[] = (await sb(`price_book?select=*&checked_at=lt.${oldest}&or=(last_hit_at.gte.${window},checked_at.gte.${window})&order=hits.desc,checked_at.asc&limit=${n * 5}`)) ?? [];
+  const rows: BookRow[] = (await sb(`price_book?select=*&n=gt.0&hits=gte.1&last_hit_at=gte.${window}&or=(checked_at.lt.${old},and(hits.gte.${CFG.bookHotHits},checked_at.lt.${oldest}))&order=last_hit_at.desc&limit=${n * 5}`)) ?? [];
   let did = 0;
   for (const r of rows.filter((x) => !isFresh(x))) {
     if (n-- <= 0) break;

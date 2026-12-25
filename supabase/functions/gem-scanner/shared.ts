@@ -27,6 +27,15 @@ export async function post(ch: string, payload: unknown, log: string[]): Promise
   return null;
 }
 
+// turn a posted card grey when the item has gone ("channel:message")
+export async function greyCard(id: string, hours: number): Promise<void> {
+  const [ch, m] = String(id).split(":"), u = `https://discord.com/api/v10/channels/${ch}/messages/${m}`, h = { Authorization: `Bot ${BOT()}`, "Content-Type": "application/json" };
+  const r = await fetch(u, { headers: h }); if (!r.ok) { await r.body?.cancel(); return; }
+  const e = (await r.json()).embeds ?? []; if (!e.length || String(e[0].title).startsWith("❌")) return;
+  e[0].color = 0x808080; e[0].title = `❌ GONE · ${e[0].title}`.slice(0, 250); e[0].footer = { text: `Sold or ended within ${Math.max(1, hours)}h of this card` };
+  const x = await fetch(u, { method: "PATCH", headers: h, body: JSON.stringify({ embeds: e, allowed_mentions: { parse: [] } }) }); await x.body?.cancel();
+}
+
 // free-form question to Gemini that answers with a JSON list (Google Search grounding returns 429 on the free plan, so it stays off)
 export async function askTrends(prompt: string, bump: (k: string) => void, log: string[]): Promise<{ json: Any; searched: boolean; model: string } | null> {
   for (const [model, search] of [["gemini-3.5-flash-lite", false], ["gemini-3.1-flash-lite", false]] as [string, boolean][]) {

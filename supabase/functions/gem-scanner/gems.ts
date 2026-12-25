@@ -10,14 +10,17 @@ export const RULES = { maxBuy: 500, minFeedback: 5, minPct: 97, minRoi: 0.12, to
 const JUNK = /\b(faulty|spares?|repairs?|broken|not working|untested|for parts|parts only|box only|empty box|no display|no signal|no output|artifact(s|ing)?|artefacts?|dead|read (desc|description)|as is|cracked|water damaged?|bios locked|icloud|activation lock|mdm|swap|wanted|dummy|replica|collection of|joblot|job lot|logic board|main ?board|lcd (screen|panel|assembly|display)|assembly|replacement|digiti[sz]er|flex cable|top case|bottom case|trackpad|for (apple|macbook|ipad|mac mini|sony|canon|nikon|fuji|dji|garmin|gopro|logitech|sonos)|compatible with|fits)\b/;
 // "battery for ...", "case fits ..." = an accessory, whatever model the title names
 const ACCESSORY = /\b(batter(y|ies)|chargers?|cases?|covers?|straps?|mounts?|cables?|leads?|grips?|protectors?|skins?|adapters?|adaptors?|holders?|stands?|hoods?|bags?|docks?|parts?|kits?|screens?|glass|bands?|filters?|housings?|shells?|buttons?|fans?|stickers?|decals?|manuals?|remotes?|power suppl(y|ies)|psu|caddy|brackets?) (for|fits?|compatible|to fit)\b/;
-const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output|post(ing)?)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|charger|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter|charger)\b`;
+const CARD_FAULT = String.raw`\bartifact(s|ing)?\b|\bartefacts?\b|\b(no|not) (display|video|signal|output)\b|\b(fan|fans) (is |are )?(not|don'?t|doesn'?t|do not|does not) (work|spin)|\bfan (is )?(broken|missing|dead|rattl\w+)|\bblack screen|\bbsod\b|\bmdm\b|\bactivation lock|\bbios (password|lock)|\bmissing (power (supply|cable|lead|adapter)|psu|portafilter|remote|controller)|\bno (power supply|psu|portafilter)\b`;
 
+// "with charger", "+ case", "for PS5 console", "PC graphics card", "battery 96%": extras or plain description, not a reason to skip the listing
+const EXTRA = /(?:\b(?:with|inc|incl|includes?|including|plus|and|w)\b|[+&,])\s*(?:(?:a|an|the|its|original|official|genuine|apple|sony|hard|carry(?:ing)?|travel|protective|usb ?c|hdmi|power|wall|mains|spare|extra|free|horizon|\d+|x)\s+)*(?:case|cover|charger|cable|lead|bag|stand|dock|screen protector|protector|skin|grip|strap|mount|bracket|remote|stylus|pen|folio|game|filter|tamper|jug)s?\b|\bfor (?:the )?(?:ps ?5|playstation(?: ?5)?)(?: console)?\b|\b(?:gaming )?(?:pc|desktop) (?:gaming )?(?:graphics|gpu|video)\b|\bbattery (?:health )?(?:at )?\d+|\bretina (?:screen|display)\b/g;
 const RX = new Map<string, RegExp>();
 export const rx = (src: string) => { let r = RX.get(src); if (!r) RX.set(src, r = new RegExp(src)); return r; };   // compiling hundreds of patterns per title was eating the CPU limit
 export function matchGem(gems: Gem[], sweep: string | null, title: string): Gem | null {
   const t = L.norm(title).replace(/[-_/]/g, " ").replace(/\s+/g, " ");
   if (JUNK.test(t) || ACCESSORY.test(t)) return null;
-  for (const g of gems) if ((sweep === null || g.sweep === sweep) && rx(g.match).test(t) && !(g.not_match && rx(g.not_match).test(t))) return bodyOnly(g, t);
+  const bare = t.replace(EXTRA, " ");
+  for (const g of gems) if ((sweep === null || g.sweep === sweep) && rx(g.match).test(t) && !(g.not_match && rx(g.not_match).test(bare))) return bodyOnly(g, t);
   return null;
 }
 // starter DSLRs nearly always sell WITH the kit lens, so a bare body is worth about a quarter less
@@ -28,7 +31,7 @@ export function bodyOnly(g: Gem, t: string): Gem {
   return KIT_CAM.test(g.id) && /\bbody\b/.test(t) && !/\b(lens|18 ?55|18 ?105|18 ?140|55 ?200|mm)\b/.test(t) ? { ...g, typical: Math.round(Number(g.typical) * 0.75), name: `${g.name} (body only)` } : g;
 }
 export type Priced = { verdict: "deal" | "offer" | null; why: string; allIn: number; ship: number; collection: boolean; profit: number; offer: number | null };
-export function priceGem(g: Gem, item: Any): Priced {
+export function priceGem(g: Gem, item: Any, anyAge = false): Priced {
   const price = Number(item.price?.value ?? 0), so = item.shippingOptions ?? [];
   const known = so.length && so[0].shippingCost, ship = known ? Number(so[0].shippingCost.value) || 0 : 0;
   const collection = !known, allIn = L.r2(price + ship);
@@ -36,7 +39,7 @@ export function priceGem(g: Gem, item: Any): Priced {
   const need = (cost: number) => Math.max(Number(g.min_profit), RULES.minRoi * cost);
   const out = (verdict: Priced["verdict"], why: string, offer: number | null = null, profit = net - allIn): Priced => ({ verdict, why, allIn, ship, collection, profit: Math.round(profit), offer });
   if (!price) return out(null, "no price");
-  const age = listedMin(item); if (age !== null && age > RULES.maxAgeDays * 1440) return out(null, "listed for weeks: something is off");
+  const age = listedMin(item); if (!anyAge && age !== null && age > RULES.maxAgeDays * 1440) return out(null, "listed for weeks: something is off");
   if (allIn < Number(g.typical) * RULES.tooCheap) return out(null, "too cheap to be a working one");
   if (allIn <= RULES.maxBuy && net - allIn >= need(allIn)) return out("deal", "clears the bar");
   if ((item.buyingOptions ?? []).includes("BEST_OFFER")) {
@@ -47,6 +50,13 @@ export function priceGem(g: Gem, item: Any): Priced {
   }
   return out(null, "too dear");
 }
+// whole-market look at one product: the price window worth reading (up to what a Best Offer could reach)
+export function marketWindow(g: Gem): { lo: number; hi: number } {
+  const net = L.netSale(Number(g.typical)) - Number(g.post) - 1, buy = Math.min(RULES.maxBuy, net - Number(g.min_profit), net / (1 + RULES.minRoi));
+  return { lo: Math.ceil(Number(g.typical) * RULES.tooCheap), hi: Math.floor(Math.min(RULES.maxBuy, buy / RULES.offerFrom)) };
+}
+// "no charger" is fine for a MacBook or a watch, but one has to be bought
+export const NO_CHARGER = /\b(no|without( a| the)?|missing( the)?|not (included|supplied) ?[:-]?) (charger|charging (cable|lead)|power (adapter|lead|cable))\b|\bcharger (is )?not included\b/;
 // auctions: the most to bid (item price only) so the usual profit is still there after postage in, fees and postage out
 export function maxBid(g: Gem, ship: number): number {
   const net = L.netSale(Number(g.typical)) - Number(g.post) - 1;
@@ -65,7 +75,7 @@ export function textCheck(details: Any): string | null {
   return null;
 }
 export const AI_PROMPT = (g: Gem, title: string, text: string) => `You check one used eBay UK listing for a reseller who wants: ${g.name}.
-Answer "ok": false ONLY if the listing clearly shows it is a different model or version, not the item itself (box, part, accessory, whole PC, laptop), faulty or untested, missing something it can't be used without, locked to an account, or several choices at different prices where this price is not for the wanted item. Otherwise "ok": true. Normal wear is fine. Never reject because of price or because you don't know the product.
+Answer "ok": false ONLY if the listing clearly shows it is a different model or version, not the item itself (box, part, accessory, whole PC, laptop), faulty or untested, missing something it can't be used without, only part of the wanted set (for example a wheel base without the wheel and pedals), storage or memory from an unknown brand, locked to an account, or several choices at different prices where this price is not for the wanted item. Otherwise "ok": true. Normal wear is fine. Never reject because of price.
 Listing title: ${title}
 Listing text: ${text.slice(0, 2500)}
 Reply with JSON only: {"ok": true or false, "why": "at most 10 words"}`;
@@ -114,7 +124,9 @@ export function cleanIdeas(raw: Any): Idea[] {
   return out.slice(0, 8);
 }
 export type Seen = { p25: number; matched: number; sold_pm: number };
-export function trendVerdict(i: Idea, s: Seen): { verdict: "buy" | "watch" | "no"; profit: number; buyMax: number } {
+export const SOLD_OF_ASK = 0.9;
+export function trendVerdict(i: Idea, s0: Seen): { verdict: "buy" | "watch" | "no"; profit: number; buyMax: number } {
+  const s = { ...s0, p25: s0.p25 * SOLD_OF_ASK };
   if (!i.shop) return { verdict: s.matched >= 4 && s.sold_pm >= 4 ? "watch" : "no", profit: 0, buyMax: Math.floor(L.netSale(s.p25) - 8 - Math.max(15, s.p25 * 0.12)) };
   const post = i.shop >= 300 ? 12 : i.shop >= 80 ? 7 : 4, net = L.netSale(s.p25) - post - 1, profit = Math.round(net - i.shop), want = Math.max(15, i.shop * 0.1), enough = s.matched >= 4 && s.sold_pm >= 4;
   return { verdict: enough && s.p25 <= i.shop * 3 && profit >= want ? "buy" : s.matched >= 3 && profit > -0.12 * i.shop ? "watch" : "no", profit, buyMax: Math.floor(net - want) };

@@ -18,7 +18,7 @@ export function robotsAllows(robots: string, path: string): boolean {
 export const GOOD_COLLECTION = /(^|[^a-z])(used|second-?hand|pre-?owned|pre-?loved|refurb\w*|renewed|clearance|outlet|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open-?box|sale|bargains?|last-chance|end-of-line|graded|seconds)([^a-z]|$)/i;
 export const BAD_COLLECTION = /gift|for-sale-by|wholesale|t-?shirt|clothing|merch|accessor/i;
 export type Item = { id: string; title: string; price: number; url: string; img?: string; text: string; used: boolean; was?: number };
-const strip = (h: string) => String(h ?? "").slice(0, 6000).replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&quot;/g, '"').replace(/&[lr]squo;/g, "'").replace(/&[nm]dash;/g, "-").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const strip = (h: string) => String(h ?? "").slice(0, 6000).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&nbsp;|&#160;/g, " ").replace(/&#x([0-9a-f]{2,5});/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&pound;/g, "£").replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&quot;/g, '"').replace(/&[lr]squo;/g, "'").replace(/&[nm]dash;/g, "-").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const USED = /\b(used|second ?hand|pre-?owned|pre-?loved|refurb\w*|renewed|grade [abc]|b-?stock|b-?grade|ex-?demo\w*|ex-?display|open ?box|graded|mint|excellent condition|good condition|(very )?good|excellent|like new|fair|(gold|silver|bronze) grade|vintage)\b/i;
 export function fromShopify(domain: string, products: Any[], hint = ""): Item[] {
   const out: Item[] = [];
