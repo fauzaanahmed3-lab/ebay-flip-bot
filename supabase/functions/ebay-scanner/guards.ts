@@ -18,7 +18,7 @@ export function found(src: string, text: string): string | null {
 export const PHOTO = String.raw`\b(photo(graph)?|picture|image|jpe?g|paper copy|printed? ?(copy|photo|image)?) only\b|\bonly (a|an|the) (printed )?(photo(graph)?|picture|image|print|paper copy)\b|\b(buying|purchasing|receiv\w+|bidding on|listing is for|sale is for|for sale is) (just )?(a|an|the|one)? ?(\w+ )?(photo(graph)?|picture|image|print|jpe?g|paper copy)\b|\bpaper copy of\b|\b(photo(graph)?|picture|print) of (a|the) (ps ?5|playstation|xbox|console|item)\b|\bnot (the|an?) (actual|real|physical) (console|item|ps ?5|playstation|xbox)\b`;
 // faults the older "dead" list missed
 export const FAULT = String.raw`\b(crash(es|ing)|freez(es|ing))\b|\boverheat(s|ing)\b|\b(shuts?|turns?|switches|cuts) (itself |its self )?(off|down) (after|when|during|randomly|by itself|mid|while)|\b(stuck (in|on)|goes (in)?to|boots? (in)?to|only in) (the )?safe ?mode\b|\bhdmi( port)? (is |has |seems |can be |a |bit |little |slightly |quite |very |been )*(loose|temperamental|dodgy|damaged|faulty|bent|broken|snapped|intermittent)\b|\b(loose|damaged|faulty|bent|broken|dodgy) hdmi\b|\b(does ?n'?t|does not|did ?n'?t|not) (fully |properly |currently |really )?work(ing)?( properly| at all| anymore)?\b(?! for (me|us)| with ps4)|\b(disc|disk) drive (does ?n'?t|does not|won'?t|not|is ?n'?t|faulty|broken)\b|\bneeds? (a )?(new )?(hdmi|apu|motherboard|power supply|disc drive|disk drive|fixing|repair(ing)?)\b|\bas (is|spares)[, ]+(for )?(spares|parts|repair)|\bapu (fault|failure|issue)|\bliquid metal (leak|spill)`;
-const NOPAD = String.raw`console only\b(?! (used|been|had|played|ever|a few|once|twice))|\bbody only\b|\b(no|zero|without|excluding|minus) (a |the |any )?(controllers?|pads?|dualsense)\b|\b(controllers?|pads?|dualsense) (is |are )?(not|n't) (included|supplied|provided|with)|\b(does ?n'?t|does not|will not|won'?t) (come|include|be supplied)( with)? (a |the |any )?(controllers?|pads?)|\bjust the console\b|\bconsole and (power |hdmi )?(cables?|wires?|leads?) only\b`;
+const NOPAD = String.raw`console only\b(?! (used|been|had|played|ever|a few|once|twice))|\bbody only\b|\b(no|zero|without|excluding|minus) (a |the |any )?(controllers?|pads?|dualsense)\b(?! (stick )?(drift|issues?|faults?|problems?|damage))|\b(controllers?|pads?|dualsense) (is |are )?(not|n't) (included|supplied|provided|with)|\b(does ?n'?t|does not|will not|won'?t) (come|include|be supplied)( with)? (a |the |any )?(controllers?|pads?)|\bjust the console\b|\bconsole and (power |hdmi )?(cables?|wires?|leads?) only\b`;
 const PAD_YES = /\b(with|includes?|including|comes with|and|plus|\+|&|x|1|2|one|two) (a |an |the |1 |2 |one |two |original |official |genuine |white |black |wireless |dualsense |sony |ps5 |xbox )*(controllers?|dualsense|pads?)\b/;
 
 export type Guard = { cand: Any; reject: string | null; noPad: boolean };
@@ -66,7 +66,7 @@ export function guard(C: Any, cat: Any, cand0: Any, details: Any): Guard {
 export const PAD_COST = 40;
 
 // ---------- collection-only deals: how far from Sheffield? ----------
-const NEAR = new Set(["S", "DN", "WF", "HD", "LS", "BD", "HX", "DE", "NG"]);    // roughly within an hour's drive
+const NEAR = new Set(["S", "DN", "WF", "HD", "LS", "BD", "HX", "DE", "NG", "SK", "OL", "M"]);    // roughly within an hour's drive
 export function distance(location: string | null | undefined): "near" | "far" | null {
   const pc = (location ?? "").split("·").pop()?.trim() ?? "";
   const area = pc.match(/^([A-Z]{1,2})\d/)?.[1];

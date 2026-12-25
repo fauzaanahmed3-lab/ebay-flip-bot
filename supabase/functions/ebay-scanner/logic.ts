@@ -1,6 +1,7 @@
 // eBay Flip Bot: the pure decision logic, ported 1:1 from scanner.py (25 Nov 2026).
 // No network, no Deno APIs: the Edge Function (index.ts) does all I/O; tests run this file under Node.
-// Keep it in step with scanner.py while both exist (parity test: tools/parity.mjs).
+// 25 Dec 2026: this file is now the only place the rules live. scanner.py (the emergency rollback) keeps the rules of 23 Dec.
+// Tests: node tools/edge/guard_test.mjs + node tools/edge/route_test.mjs
 
 // deno-lint-ignore-file no-explicit-any
 export type Any = any;
@@ -64,9 +65,13 @@ export function junkWord(words: string[], text: string): string | null {
   }
   return null;
 }
-const DAMAGE = /(?<!no )(?<!without )(?<!not )\b(crack|broken|faulty|not working|doesn.?t work|drift|burn ?in|dead pixel|water damage|won.?t charge|no sound)/;
+const DAMAGE = /\b(crack|broken|faulty|not working|doesn.?t work|drift|burn ?in|dead pixel|water damage|won.?t charge|no sound)/g;
+// "no stick drift", "no cracks or drift", "nothing broken", "never been faulty" are good news, not damage
+const DAMAGE_OK = /\b(no|not|never|without|nothing|zero|isn'?t|free (of|from))\b(?: (?:\w+ ){0,3}| (?:(?:any|signs? of|stick|scratch\w*|crack\w*|chips?|marks?|scuffs?|dents?|drift|damage|faults?|issues?|broken|faulty|or|and|nor),? )*)$/;
 export function damageIn(text: string): boolean {
-  return DAMAGE.test(norm(text));
+  const t = norm(text);
+  for (const m of t.matchAll(DAMAGE)) if (!DAMAGE_OK.test(t.slice(Math.max(0, m.index! - 60), m.index))) return true;
+  return false;
 }
 const DEAD_SRC =
   String.raw`\b(is|it'?s|its|console is|unit is|headset is|deck is|totally|completely|now) (dead|faulty|broken)\b` +
@@ -162,7 +167,7 @@ export function offerZone(C: Any, cat: Any): number {
   return cat.no_offers ? 0 : C.offer_zone_pct;
 }
 const NO_PAD = new RegExp(
-  String.raw`console only\b(?! (used|been|had|played|ever|a few|once|twice))|\bno (controllers?|pads?)\b|` +
+  String.raw`console only\b(?! (used|been|had|played|ever|a few|once|twice))|\bno (controllers?|pads?)\b(?! (stick )?(drift|issues?|faults?|problems?|damage))|` +
   String.raw`without (a |the |any )?(controllers?|pads?)\b|(controllers?|pads?) (is |are )?not included|` +
   String.raw`(doesn'?t|does not) come with (a |the |any )?(controllers?|pads?)`);
 export function modelFor(cat: Any, text: string): Any | null {
@@ -287,12 +292,13 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   if (details) {
     aspects = norm((details.localizedAspects ?? []).map((a: Any) => `${a.name} ${a.value}`).join(" "));
     photos = 1 + (details.additionalImages ?? []).length;
-    if (anyMatch(cat.wrong_specs ?? [], aspects) || damageIn(details.conditionDescription ?? "")) return null;
+    if (anyMatch(cat.wrong_specs ?? [], aspects)) { ctx.REJECT_WHY.set(cand.item_id, "item specifics say another model"); return null; }
+    if (damageIn(details.conditionDescription ?? "")) { ctx.REJECT_WHY.set(cand.item_id, "seller notes mention damage"); return null; }
     const dead = deadIn(details);
     if (dead) { ctx.REJECT_WHY.set(cand.item_id, `description says "${dead}"`); return null; }
     if (cat.needs_controller) {
       const blob = norm([details.conditionDescription || "", stripHtml(details.shortDescription || ""), stripHtml(details.description || "").slice(0, 4000)].join(" "));
-      if (NO_PAD.test(blob)) return null;
+      if (NO_PAD.test(blob)) { ctx.REJECT_WHY.set(cand.item_id, "sold without a controller"); return null; }
     }
   }
   if (details && details.seller?.sellerAccountType === "BUSINESS" && cand.fee) {
@@ -324,23 +330,21 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     verdict = "DEAL";
   } else if (cand.best_offer && allIn <= target * (1 + offerZone(C, cat))) {
     verdict = "OFFER";
-    const feeRate = cand.fee ? 1 : 0;
     const ot = offerTarget(C, cat, model);
     const aim = ot ? Math.min(target, ot) : target;
-    suggestedOffer = Math.trunc(aim - ship - feeRate * buyerFee(aim - ship));
+    suggestedOffer = Math.trunc(aim - ship);            // what the buyer types: eBay says offers already include the buyer fee
   } else if (cat.extra_band && (lane === "EXACT" || lane === "GEM") && allIn <= target + cat.extra_band) {
     verdict = "OFFER";                                          // 1 Dec: a little over target -> 🟡 #send-an-offer
   } else if ((lane === "EXACT" || lane === "GEM") && inOfferLane(C, cat, model, allIn, cand.best_offer)) {
     verdict = "OFFER"; offerLane = true;
     const ot = offerTarget(C, cat, model) as number;
-    const feeRate = cand.fee ? 1 : 0;
-    const laneOffer = Math.trunc(ot - ship - feeRate * buyerFee(ot - ship));
-    suggestedOffer = laneOffer < cand.price - (cand.fee || 0) ? laneOffer : null;
+    const laneOffer = Math.trunc(ot - ship);
+    suggestedOffer = laneOffer < cand.price ? laneOffer : null;
   } else {
     return null;
   }
 
-  const pay = suggestedOffer ? suggestedOffer + ship + (cand.fee ? buyerFee(suggestedOffer) : 0) : allIn;
+  const pay = suggestedOffer ? suggestedOffer + ship : allIn;
   const profit = r2(netSale(model.strong) - cat.post_out - C.packaging_cost - pay);
   const safeProfit = r2(netSale(model.typical ?? model.strong) - cat.post_out - C.packaging_cost - pay);
   let need = Math.max(requiredProfit(pay), cat.min_safe_profit || 0);
@@ -361,12 +365,10 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   const tooCheap = tooCheapToBeTrue(cat, model, allIn, cond);
   if (tooCheap) notes.push(`⚠️ Too cheap to be true? ${tooCheap} Check for a scam or a hijacked account before paying.`);
   if (model.note) notes.push(model.note);
-  if (offerLane && suggestedOffer) notes.push(`Offer £${suggestedOffer} → ~£${need} profit at an average price.`);
-  else if (offerLane) notes.push(`~£${need}+ profit at an average price as listed; a lower offer is a bonus.`);
 
   const strongGross = model.strong;
-  const businessProfit = r2(profit + (strongGross - netSale(strongGross)) - (strongGross * (C.business_fee_pct ?? 0.075) + (C.business_fee_fixed ?? 0.30)));
-  tags.push(`BIZ ~£${fmt0(businessProfit)}`);
+  const businessProfit = r2(profit + (strongGross - netSale(strongGross)) - (strongGross * (C.business_fee_pct ?? 0.087) + (C.business_fee_fixed ?? 0.48)));
+  tags.push(`~£${fmt0(businessProfit - profit + safeProfit)} WITH A BUSINESS ACCOUNT`);
 
   const fastSeller = (cat.weekly_sales || 0) >= 10;
   let rating: string;
@@ -376,14 +378,14 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     notes.unshift("Profitable even at an average price · trusted seller" + (fastSeller ? " · fast seller." : "."));
   } else if (lane === "UNCONFIRMED" || !trusted || safeProfit < need / 2) {
     rating = "CHECK";
-    if (safeProfit < need / 2 && trusted && lane !== "UNCONFIRMED") tags.push(`THIN MARGIN (~£${fmt0(safeProfit)} avg)`);
   } else {
     rating = "SOLID";
   }
   if (tooCheap && rating === "HOT") rating = "CHECK";
   const risk = scamSignals(cand, details);
   if (risk.length) {
-    notes.unshift("⚠️ SCAM/CANCEL RISK: " + risk.join("; ") + ".");
+    // 30 days of cards: new seller + 30% under the usual price = 64% gone in 3 minutes, and half of those came back (cancelled)
+    notes.unshift(fb < 10 && allIn < 0.7 * (model.typical ?? model.strong) ? `⚠️ OFTEN CANCELLED: new seller (${fb} feedback) and a very low price. Pay only through eBay checkout.` : "⚠️ SCAM/CANCEL RISK: " + risk.join("; ") + ".");
     if (rating === "HOT" || rating === "SOLID") rating = "CHECK";   // posted, but no @everyone ping
   }
   if (tags.length) notes.push("🏷️ " + tags.join(" · "));
@@ -405,46 +407,34 @@ export function ended(details: Any, now = new Date()): boolean {
   return false;
 }
 
-// ---------- routing ----------
-export function quiet(row: Any): boolean {
-  const need = Number(row.required_profit || 50);
-  return row.rating === "CHECK" && Number(row.safe_profit || 0) < need / 2;
+// ---------- routing (25 Dec 2026: two eBay channels instead of three) ----------
+// 🔴 hot-deals = good DEALs (ping) · 🟢 deals = silent: offers that already make a little at the asking price, and thinner deals
+// 🎲 risky-deals = 0-feedback sellers and collection only. An offer that LOSES money at the asking price is saved, not posted.
+const dead = (row: Any) => ["ai_rejected", "gone_before_post"].includes(row.status);
+// profit at an AVERAGE resale price if you simply pay the asking price
+export function asListed(C: Any, row: Any): number {
+  if (!row.suggested_offer && row.safe_profit !== null && row.safe_profit !== undefined) return Number(row.safe_profit);   // same sum, minus a controller if one is missing
+  const c = catById(C, row.category), m = (c.models ?? []).find((x: Any) => x.name === row.variant);
+  return m ? r2(netSale(m.typical ?? m.strong) - c.post_out - C.packaging_cost - Number(row.all_in ?? Number(row.price || 0) + Number(row.shipping || 0))) : -999;
+}
+export function quiet(C: Any, row: Any): boolean {
+  const need = Number(row.required_profit || 50), avg = Number(row.safe_profit || 0), floor = (C.quiet_below ?? {})[row.category];
+  return (row.rating === "CHECK" && avg < need / 2) || (floor !== undefined && avg < floor);
 }
 export function forOffers(C: Any, row: Any): boolean {
-  const cat = catById(C, row.category);
-  const lane = cat.offer_channel;
-  if (isZero(C, row)) return false;
-  if (!lane || !["DEAL", "OFFER"].includes(row.verdict) || ["ai_rejected", "gone_before_post"].includes(row.status)) return false;
-  if (row.verdict === "DEAL" && !cat.offers_only) return false;
-  return Number(row.safe_profit || 0) >= lane.min_safe_profit;
+  if (isZero(C, row) || dead(row)) return false;
+  if (row.verdict === "OFFER") return asListed(C, row) >= 0;
+  return row.verdict === "DEAL" && (quiet(C, row) || !!catById(C, row.category).offers_only) && asListed(C, row) >= 15;
 }
 export function forDeals(C: Any, row: Any): boolean {
-  return row.verdict === "DEAL" && !quiet(row) && !["ai_rejected", "gone_before_post"].includes(row.status) && !catById(C, row.category).offers_only && !isZero(C, row);
+  return row.verdict === "DEAL" && !quiet(C, row) && !dead(row) && !catById(C, row.category).offers_only && !isZero(C, row);
 }
 // 9 Dec: listings from sellers with 0 feedback never go to the normal channels; real deals get their own pinging channel
 export function isZero(C: Any, row: Any): boolean {
   return !!C.zero_fb_lane && row.seller_feedback !== null && row.seller_feedback !== undefined && Number(row.seller_feedback || 0) === 0;
 }
 export function forZero(C: Any, row: Any): boolean {
-  return isZero(C, row) && row.verdict === "DEAL" && !quiet(row) && !["ai_rejected", "gone_before_post"].includes(row.status) && !isSmall(C, row, true);
-}
-// 3rd lane (#small-flips): weaker cards that only pass because of the 25 Nov eased margins. Never HOT.
-export function isSmall(C: Any, row: Any, ignoreZero = false): boolean {
-  const lane = C.small_lane;
-  if (!ignoreZero && isZero(C, row)) return false;
-  if (!lane || row.rating === "HOT" || !["DEAL", "OFFER"].includes(row.verdict)) return false;
-  const cat = catById(C, row.category);
-  if (cat.extra_band) {                                           // 1 Dec: Quest 3 band £0-20 over target only
-    const t0 = Number(row.buy_target || 0), a0 = Number(row.all_in ?? (Number(row.price || 0) + Number(row.shipping || 0)));
-    return row.verdict === "OFFER" && t0 < a0 && a0 <= t0 + cat.extra_band;
-  }
-  const floor = (lane.below_safe_profit ?? {})[row.category];
-  if (row.verdict === "DEAL" && floor !== undefined && Number(row.safe_profit || 0) < floor) return true;
-  const t = Number(row.buy_target || 0), allIn = Number(row.all_in ?? (Number(row.price || 0) + Number(row.shipping || 0)));
-  return row.verdict === "OFFER" && t > 0 && allIn > t * (1 + (lane.offer_zone_pct ?? 0.12));
-}
-export function forSmall(C: Any, row: Any): boolean {
-  return !["ai_rejected", "gone_before_post"].includes(row.status) && isSmall(C, row);
+  return isZero(C, row) && row.verdict === "DEAL" && !quiet(C, row) && !dead(row);
 }
 export function catById(C: Any, id: string): Any {
   return C.categories.find((c: Any) => c.id === id) ?? {};
@@ -458,6 +448,8 @@ READ THE WHOLE DESCRIPTION: sellers often hide the fault there while the title l
 Answer "unsure" if key facts are missing (e.g. stock photo plus vague text, or main parts like controllers/charger missing).
 {extra}Otherwise answer "yes".
 If (and only if) you answer "no", also give "code", exactly one of: accessory, different_model, faulty, missing_essential_part, not_the_item, other.
+Today is {today}. The PlayStation 5 Pro, Nintendo Switch 2 and Meta Quest 3 are real products on sale now: never say they are unreleased or don't exist.
+Never answer "no" for normal wear, or because it is a better version (more storage, extra games) than the one wanted.
 Never answer "no" because the price looks low, or because of your own beliefs about model numbers or serial numbers; use "unsure" if that is your only worry.
 Reply with JSON only: {"verdict": "yes|no|unsure", "code": "reason code, only for no", "reason": "max 15 words"}
 
@@ -477,7 +469,7 @@ export function aiPrompt(cat: Any, row: Any, details: Any): string {
   const aspects = (d.localizedAspects ?? []).slice(0, 15).map((a: Any) => `${a.name}: ${a.value}`).join("; ");
   return fill(AI_PROMPT, {
     product: cat.label ?? cat.id, model: row.variant || cat.label, extra: cat.needs_controller ? PAD_RULE : "",
-    title: row.title, price: String(row.price), all_in: String(row.all_in),
+    today: new Date().toISOString().slice(0, 10), title: row.title, price: String(row.price), all_in: String(row.all_in),
     condition: d.condition ?? "?", cond_desc: (d.conditionDescription || "-").slice(0, 400),
     aspects: aspects.slice(0, 600) || "-", desc: listingText(d).slice(0, 3000) || "-",
   });
@@ -528,8 +520,8 @@ export function screenPrompt(part: [Any, Any][]): string {
 const STYLE: Record<string, [string, number]> = {
   // 1 Dec: labels match the channel each card lands in (🔴 #hot-deals · 🟢 #deals · 🟡 #send-an-offer)
   HOT: ["🔥 HOT DEAL: buy fast", 0xE74C3C], GEM: ["💎 Hidden gem", 0x9B59B6], DEAL: ["🔴 Good deal", 0xE67E22],
-  OFFER: ["🔴 Good deal: send an offer", 0xE67E22], UNCONFIRMED: ["❓ Unconfirmed: check photos", 0x95A5A6],
-  LANE: ["🟢 Deal: send an offer", 0x2ECC71], SMALL: ["🟡 Smaller flip: send an offer", 0xF1C40F],
+  UNCONFIRMED: ["❓ Unconfirmed: check photos", 0x95A5A6],
+  OFFER: ["🟢 Send an offer", 0x2ECC71], THIN: ["🟢 Smaller deal", 0x2ECC71],
   ZERO: ["🆕 0-feedback seller deal", 0x3498DB],
 };
 export const ZERO_NOTE = "⚠️ 0 FEEDBACK SELLER: higher scam risk. Pay ONLY through eBay checkout (Money Back Guarantee).";
@@ -551,31 +543,35 @@ export function priceAge(checked: string | null | undefined, today: Date): [stri
 export function short(row: Any): string {
   return `${String(row.title ?? "").slice(0, 60)} · £${fmt0(Number(row.all_in || 0))}`;
 }
-export function alertPayload(C: Any, row: Any, offers = false, now = new Date(), small = false, zero = false): { payload: Any; ping: boolean } {
-  const key = zero ? "ZERO" : small ? "SMALL" : offers ? "LANE" : row.rating === "HOT" ? "HOT" : row.lane === "UNCONFIRMED" ? "UNCONFIRMED" : row.lane === "GEM" ? "GEM" : row.verdict;
-  const [label, colour] = STYLE[key];
-  let priceLine = `£${Number(row.all_in).toFixed(2)} all-in (target £${fmt0(row.buy_target)})`;
-  if (row.suggested_offer) priceLine += `\n**Offer £${row.suggested_offer}** + postage`;
+export function soldLink(row: Any): string {
+  return `[Sold prices](https://www.ebay.co.uk/sch/i.html?_nkw=${encodeURIComponent(String(row.variant ?? "").replace(/ or .*$/, "").replace(/[·()]/g, " ").replace(/\boriginal\b/, "").replace(/^Series/, "Xbox Series").replace(/^Quest/, "Meta Quest").replace(/^Switch/, "Nintendo Switch").replace(/\s+/g, " ").trim())}&LH_Sold=1&LH_Complete=1&LH_BIN=1&LH_PrefLoc=1&LH_ItemCondition=3000)`;
+}
+// 25 Dec: a card answers four questions in this order: what do I pay, what does it sell for, what do I make, who is selling
+export function alertPayload(C: Any, row: Any, offers = false, now = new Date(), zero = false): { payload: Any; ping: boolean } {
+  const key = zero ? "ZERO" : offers ? (row.verdict === "OFFER" && row.suggested_offer ? "OFFER" : "THIN") : row.rating === "HOT" ? "HOT" : row.lane === "UNCONFIRMED" ? "UNCONFIRMED" : row.lane === "GEM" ? "GEM" : "DEAL";
+  const [label, colour] = STYLE[key], cat = catById(C, row.category), m = (cat.models ?? []).find((x: Any) => x.name === row.variant);
+  const now_ = asListed(C, row), avg = m ? `~£${m.typical ?? m.strong}` + (m.strong > (m.typical ?? m.strong) ? `\n(a great one ~£${m.strong})` : "") : `~£${row.expected_sell}`;
   const fields: Any[] = [
-    { name: "💷 Price", value: priceLine, inline: true },
-    { name: "💰 Est. profit", value: `~£${fmt0(row.profit)} if it resells ~£${row.expected_sell}\n~£${fmt0(row.safe_profit || 0)} at an average price · need £${row.required_profit}`, inline: true },
-    { name: "👤 Seller", value: `${row.seller_feedback} feedback · ${gNum(row.seller_pct)}%`, inline: true },
+    { name: "Buy", value: `**£${fmt0(row.all_in)}** all in` + (row.suggested_offer ? `\n💬 Offer **£${row.suggested_offer}**${Number(row.shipping || 0) ? " + postage" : ""}` : row.verdict === "DEAL" ? `\n(pay £${fmt0(row.buy_target)} at most)` : ""), inline: true },
+    { name: "Sells for", value: avg, inline: true },
+    { name: "Profit", value: row.suggested_offer ? `**~£${fmt0(row.safe_profit || 0)}** if they accept\n~£${fmt0(now_)} at the asking price` : `**~£${fmt0(now_ > -999 ? now_ : row.safe_profit || 0)}**\n(after fees + postage)`, inline: true },
+    { name: "Seller", value: `${row.seller_feedback} feedback · ${gNum(row.seller_pct)}%`, inline: true },
   ];
-  const [checked, stale] = priceAge(catById(C, row.category).prices_checked, now);
+  const [checked, stale] = priceAge(cat.prices_checked, now);
   const cardNotes = (zero ? [ZERO_NOTE] : []).concat(row.notes ? String(row.notes).split("\n") : []).concat(stale ? ["⚠️ PRICES 2+ WEEKS OLD: check sold listings"] : []);
   if (cardNotes.length) fields.push({ name: "📝 Notes", value: cardNotes.join("\n").slice(0, 1000), inline: false });
   const embed: Any = {
     author: { name: `${label} · ${row.variant}` },
     title: String(row.title).slice(0, 250), url: row.url, color: colour, fields,
-    footer: { text: `${row.category} · ${String(row.lane).toLowerCase()} · rating ${String(row.rating).toLowerCase()}` + (checked ? ` · ${checked}` : "") },
+    footer: { text: [cat.label ?? row.category, checked].filter(Boolean).join(" · ") },
     timestamp: now.toISOString(),
   };
-  const desc = [deliveryBadge(row), checkoutLink(row)].filter((x) => x);
+  const desc = [deliveryBadge(row), [checkoutLink(row), soldLink(row)].filter(Boolean).join(" · ")].filter((x) => x);
   if (desc.length) embed.description = desc.join("\n");
   if (row.image_url) embed.thumbnail = { url: row.image_url };
   const ping = zero || (!offers && (key === "HOT" || (row.verdict === "DEAL" && row.rating === "SOLID")));
   const payload: Any = { embeds: [embed], allowed_mentions: { parse: ping ? ["everyone"] : [] } };
-  if (ping) payload.content = zero ? "@everyone 🆕 0-feedback seller deal (check carefully)" : key === "HOT" ? "@everyone 🔥 Hot one, act fast" : "@everyone 🟢 Good deal";
+  if (ping) payload.content = zero ? "@everyone 🆕 0-feedback seller deal (check carefully)" : `@everyone ${key === "HOT" ? "🔥" : "🟢"} ${row.variant} · £${fmt0(row.all_in)} · ~£${fmt0(now_ > -999 ? now_ : row.safe_profit || 0)} profit`;
   return { payload, ping };
 }
 
@@ -591,7 +587,8 @@ export function fullDueSince(lastIso: string | null, now: Date, everyMin: number
   if (!Number.isFinite(t)) return true;
   return now.getTime() - t >= everyMin * 60000;
 }
-export const SURVIVAL_MIN = [1, 2, 3, 5, 10, 20];
+export const SURVIVAL_MIN = [1, 3, 8, 20, 60, 180, 480];   // minutes after posting (25 Dec: up to 8 h, sold cards used to look live for 9 h)
+export const SURVIVAL_WINDOW_MIN = 540;
 export function survivalDue(postedAt: Date, checksDone: number, now: Date): boolean {
   return checksDone < SURVIVAL_MIN.length && now.getTime() >= postedAt.getTime() + SURVIVAL_MIN[checksDone] * 60000;
 }
