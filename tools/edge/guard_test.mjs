@@ -44,6 +44,9 @@ is("digital in item specifics", go("ps5", "PlayStation 5 Slim Console and Contro
 is("really a disc one", go("ps5", "Sony PlayStation 5 Slim Disc Edition Console 1TB", 380, "PS5 slim disc edition, can also play digital games", {}, [["Model", "Sony PlayStation 5 Slim Blu-Ray Edition"]]).model, "PS5 Slim Disc");
 is("detachable drive mention stays disc", go("ps5", "Sony PlayStation 5 Slim Disc Edition Console 1TB", 380, "disc edition, not the digital version").model, "PS5 Slim Disc");
 rej("no controller, thin", "ps5", "PS5 Slim Disc Edition 1TB", 450, "No controller included, console and wires only");
+rej("no cables or controllers", "xboxsx", "Microsoft Xbox Series X 1TB Console - Black - Great condition", 450, "No cables or controllers included Really good condition 1TB storage version Works well");
+rej("no box, leads or controller", "ps5", "PS5 Slim Disc Edition 1TB", 450, "No box, power lead or controller. Works perfectly");
+keep("no box, controller is included", "ps5", "PS5 Slim Disc Edition 1TB", 380, "No box, controller included. No box or controller issues at all. No marks on the console or controller.");
 const np = go("ps5", "PS5 Slim Disc Edition 1TB", 380, "Console only, no controller"); is("no controller but cheap", [np.reject, np.noPad], [false, true]);
 is("controller in title wins", go("ps5", "PS5 Slim Disc Edition 1TB with controller", 450, "console only used twice").noPad, false);
 is("Stage Tour guitar dropped", go("ps5", "Ps5 Stage Tour Kramer Bundle NEW", 221, "").triage, false);

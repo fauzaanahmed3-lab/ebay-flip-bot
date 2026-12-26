@@ -513,7 +513,11 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const checks = items.map((x) => aiCheck(R, x.cat, x.row, x.details).then((res) => { done.set(x, res); return res; }));
   await Promise.race([Promise.all(checks), sleep(waitMs)]);
   mark(R, "ai_first_wait");
-  for (const x of items) { const res = done.get(x); if (res) applyAi(x.row, res); }
+  // `applied` = answers really used. An answer that lands while we save or post must never be dropped (26 Dec: half of them were)
+  const applied = new Set<Any>();
+  const apply = (x: Any) => { const res = done.get(x); if (!res || applied.has(x)) return false; applyAi(x.row, res); applied.add(x); return true; };
+  const aiPatch = (row: Any) => R.write ? sb(`${R.table}?item_id=eq.${encodeURIComponent(row.item_id)}`, { method: "PATCH", body: JSON.stringify({ ai_verdict: row.ai_verdict, ai_reason: row.ai_reason, ai_model: row.ai_model, notes: row.notes, ...(row.status === "ai_rejected" ? { status: "ai_rejected" } : {}) }) }).catch(() => {}) : Promise.resolve();
+  for (const x of items) apply(x);
   const saved = await saveRows(R, items.map((x) => x.row));
   const savedBy = new Map(saved.map((r: Any) => [r.item_id, r]));
   // the same thing listed again by the same seller (title + feedback + town): offers aren't posted twice, deals say so
@@ -532,16 +536,20 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
   const posted = new Map<Any, { url: string; msg: string | null; offers: boolean; zero: boolean }>();
   for (const [list, isOffer] of [[deals, false], [zeros, false], [offers, true]] as [Any[], boolean][]) {
     for (const x of list) {
+      if (apply(x)) {                                        // the AI answered while we were busy: use it before posting
+        await aiPatch(x.row);
+        if (x.row.status === "ai_rejected") { LOG.push(`🤖❌ ${L.short(x.row)}: AI said no (${x.row.ai_reason || "no reason"}), not posted`); continue; }
+      }
       const row = { ...(savedBy.get(x.row.item_id) ?? {}), ...x.row };
       const again = back.get(row.item_id);
       if (again && isOffer && Number(row.all_in) > Number(again.all_in) - 10) { LOG.push(`🔁 ${L.short(row)}: relisted, already posted, skipped`); continue; }
       if (again) x.row.notes = row.notes = `🔁 RELISTED: we posted this same item ${Math.max(1, Math.round((Date.now() - Date.parse(again.posted_at)) / 3600e3))}h ago and it came back. Ask why before you pay.` + (row.notes ? "\n" + row.notes : "");
-      if (!done.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
+      if (!applied.has(x)) row.notes = "🤖 AI checking…" + (row.notes ? "\n" + row.notes : "");
       const zero = list === zeros;
       const payload = withRole(R, cardFor(C, row, isOffer, zero), zero ? "risky" : "hot");
       if (isOffer) payload.flags = 4096;                     // 🟢 deals never makes a sound
       LOG.push(zero ? `🎲 ${L.short(row)}: ${isCo(x) ? "collection-only" : "0-feedback seller"} deal, posting to risky-deals` : (isOffer ? `🟢 ${L.short(row)}: posting to 🟢 #deals` + (row.suggested_offer ? ` (offer £${row.suggested_offer})` : "")
-        : `✅ ${L.short(row)}: DEAL, posting`) + (done.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
+        : `✅ ${L.short(row)}: DEAL, posting`) + (applied.has(x) ? ` · AI ${row.ai_verdict} (${row.ai_model || "-"})` : " · AI still checking"));
       R.notable = true;
       if (!R.post) continue;
       const url = zero ? (R.hooks.zero ?? R.hooks.deals) : isOffer ? R.hooks.offers : R.hooks.deals;
@@ -557,15 +565,13 @@ async function postAndCheck(R: Run, items: { cat: Any; row: Any; details: Any }[
     }
   }
   mark(R, "posted");
-  const late = items.filter((x) => !done.has(x));
+  const late = items.filter((x) => !applied.has(x));
   if (!late.length) return;
   // the slow AI answers: save them and edit the cards (edits never ping)
   await Promise.all(late.map(async (x) => {
     const res = await checks[items.indexOf(x)];
     applyAi(x.row, res);
-    const patch: Any = { ai_verdict: x.row.ai_verdict, ai_reason: x.row.ai_reason, ai_model: x.row.ai_model, notes: x.row.notes };
-    if (x.row.status === "ai_rejected") patch.status = "ai_rejected";
-    if (R.write) await sb(`${R.table}?item_id=eq.${encodeURIComponent(x.row.item_id)}`, { method: "PATCH", body: JSON.stringify(patch) }).catch(() => {});
+    await aiPatch(x.row);
     LOG.push(x.row.ai_verdict === "no" ? `🤖❌ ${L.short(x.row)}: AI said no after posting (${x.row.ai_reason || "no reason"}), card marked` : `🤖 ${L.short(x.row)}: AI ${x.row.ai_verdict} (${x.row.ai_model || "-"}), card updated`);
     const p = posted.get(x);
     if (!p?.msg) return;

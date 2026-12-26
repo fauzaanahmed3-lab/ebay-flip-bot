@@ -186,7 +186,10 @@ export function inOfferLane(C: Any, cat: Any, model: Any, allIn: number, bestOff
 export function offerZone(C: Any, cat: Any): number {
   return cat.no_offers ? 0 : C.offer_zone_pct;
 }
-const NO_PAD = new RegExp(
+// "No cables or controllers included", "no box, leads or controller" (26 Dec: a card went out with this in the listing)
+const ACC = String.raw`(any |the |a |an )?(power |hdmi |original |charging |mains )?(cables?|leads?|wires?|cords?|box(es)?|games?|accessories|plugs?|chargers?|packaging|manuals?|stands?)`;
+export const NOPAD_LIST = String.raw`\b(no|without|missing) ${ACC}(,? ${ACC})*,? ?(or|nor|\/) ?(any |the |a )?(controllers?|pads?|dualsense)\b(?! (stick )?(drift|issues?|faults?|problems?|damage))`;
+const NO_PAD = new RegExp(NOPAD_LIST + "|" +
   String.raw`console only\b(?! (used|been|had|played|ever|a few|once|twice))|\bno (controllers?|pads?)\b(?! (stick )?(drift|issues?|faults?|problems?|damage))|` +
   String.raw`without (a |the |any )?(controllers?|pads?)\b|(controllers?|pads?) (is |are )?not included|` +
   String.raw`(doesn'?t|does not) come with (a |the |any )?(controllers?|pads?)`);
@@ -390,7 +393,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
   const tooCheap = tooCheapToBeTrue(cat, model, allIn, cond);
   if (tooCheap) notes.push(`⚠️ Too cheap to be true? ${tooCheap} Check for a scam or a hijacked account before paying.`);
   if (model.note) notes.push(model.note);
-  if (cat.safety_net && lane !== "UNCONFIRMED") notes.push(`🛟 SAFETY NET: Envirofone pays up to £${cat.safety_net} for one in top condition, if it won't sell.`);
+  if (model.net && lane !== "UNCONFIRMED") notes.push(`🛟 SAFETY NET: if it won't sell, Envirofone pays about £${model.net[0]} in excellent condition${model.net[1] ? `, £${model.net[1]} in fair` : ""}.`);
 
   const strongGross = model.strong;
   const businessProfit = r2(profit + (strongGross - netSale(strongGross)) - (strongGross * (C.business_fee_pct ?? 0.087) + (C.business_fee_fixed ?? 0.48)));

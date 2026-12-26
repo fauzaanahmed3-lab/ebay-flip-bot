@@ -602,7 +602,10 @@
           "match": "switch ?2\\b",
           "strong": 345,
           "typical": 323,
-          "note": "New model: check it isn't linked to the seller's account"
+          "note": "New model: check it isn't linked to the seller's account",
+          "net": [
+            270
+          ]
         }
       ],
       "price_max": 321,
@@ -611,8 +614,7 @@
       "must_have": "\\bswitch\\b",
       "prices_checked": "2026-12-23",
       "must_not": "\\b(oled|lite)\\b|\\bswitch ?1\\b|\\bv2\\b|\\bhac-?00[12]\\b|\\b32 ?gb\\b",
-      "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))",
-      "safety_net": 270
+      "must_not_unless": "\\bswitch ?2\\b(?!\\s*(x\\s*)?(controllers?|pads?|joy))"
     },
     {
       "id": "osmo3",
@@ -720,26 +722,41 @@
           "name": "PS5 Slim Digital",
           "match": "^(?=.*slim)(?=.*(digi?tial|digital|digtal|non ?dis[ck]|dis[ck] ?(free|less)|(no|without) (a )?dis[ck]))|^(?=.*slim)(?=.*825gb)(?!.*\\b(dis[ck]|blu ?ray)\\b)",
           "strong": 530,
-          "typical": 495
+          "typical": 495,
+          "net": [
+            350,
+            280
+          ]
         },
         {
           "name": "PS5 Slim Disc",
           "match": "slim",
           "strong": 595,
-          "typical": 540
+          "typical": 540,
+          "net": [
+            360
+          ]
         },
         {
           "name": "PS5 Digital (original)",
           "match": "(digi?tial|digital|digtal|non ?dis[ck]|dis[ck] ?(free|less)|(no|without) (a )?dis[ck])",
           "strong": 460,
-          "typical": 405
+          "typical": 405,
+          "net": [
+            340,
+            272
+          ]
         },
         {
           "name": "PS5 Disc (original)",
           "match": "\\b(ps5|playstation ?5)\\b",
           "strong": 530,
           "typical": 490,
-          "note": "Title doesn't say slim or digital: confirm the model from the photos."
+          "note": "Title doesn't say slim or digital: confirm the model from the photos.",
+          "net": [
+            360,
+            288
+          ]
         }
       ],
       "price_max": 565,
@@ -752,8 +769,7 @@
       "fast_every_min": 3,
       "must_have": "\\b(ps ?5|playstation)\\b",
       "must_not": "\\b(ps ?[1-4]|playstation ?[1-4]|ps ?one|psp|vita|ps ?vr2?)\\b",
-      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b",
-      "safety_net": 360
+      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b"
     },
     {
       "id": "xboxsx",
@@ -819,13 +835,20 @@
           "name": "Series X Digital",
           "match": "^(?=.*\\bseries ?x\\b)(?=.*\\bdigital\\b)|^(?=.*\\bseries ?x\\b)(?!.*\\b(black|dis[ck])\\b).*\\bwhite\\b(?! (controller|pad))",
           "strong": 560,
-          "typical": 495
+          "typical": 495,
+          "net": [
+            360,
+            288
+          ]
         },
         {
           "name": "Series X (disc)",
           "match": "series ?x",
           "strong": 620,
-          "typical": 555
+          "typical": 555,
+          "net": [
+            390
+          ]
         }
       ],
       "price_max": 580,
@@ -841,8 +864,7 @@
       },
       "must_have": "\\bxbox\\b",
       "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b|\\bally\\b",
-      "must_not_unless": "\\bseries ?[xs]\\b",
-      "safety_net": 390
+      "must_not_unless": "\\bseries ?[xs]\\b"
     },
     {
       "id": "xboxss",
@@ -908,13 +930,21 @@
           "name": "Series S · 1TB",
           "match": "1 ?tb",
           "strong": 460,
-          "typical": 415
+          "typical": 415,
+          "net": [
+            240,
+            192
+          ]
         },
         {
           "name": "Series S · 512GB or not stated",
           "match": "series ?s\\b",
           "strong": 355,
-          "typical": 318
+          "typical": 318,
+          "net": [
+            260,
+            240
+          ]
         }
       ],
       "price_max": 315,
@@ -929,8 +959,7 @@
       "needs_controller": true,
       "must_have": "\\bxbox\\b",
       "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b|\\bally\\b",
-      "must_not_unless": "\\bseries ?[xs]\\b",
-      "safety_net": 260
+      "must_not_unless": "\\bseries ?[xs]\\b"
     },
     {
       "id": "ps5pro",
@@ -998,7 +1027,10 @@
           "match": "\\bpro\\b",
           "strong": 895,
           "typical": 835,
-          "note": "High-value item: insure postage, check serial, power-on video from the seller."
+          "note": "High-value item: insure postage, check serial, power-on video from the seller.",
+          "net": [
+            550
+          ]
         }
       ],
       "price_max": 912,
@@ -1008,8 +1040,7 @@
       "prices_note": "Re-checked 23 Dec 2026: used sold median £823 + post (56 sales in 8 days), top 15% ~£895; new in shops £789.99 when in stock.",
       "must_have": "^(?=.*\\b(ps ?5|playstation)\\b)(?=.*\\bpro\\b)",
       "must_not": "\\b(ps ?[1-4]|playstation ?[1-4]|ps ?one|psp|vita|ps ?vr2?)\\b",
-      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b",
-      "safety_net": 570
+      "must_not_unless": "\\b(ps ?5|playstation ?5)\\b"
     }
   ],
   "phone_rules": {
@@ -1190,5 +1221,5 @@
   "quiet_below": {
     "xboxss": 80
   },
-  "safety_net_note": "Envirofone 'up to' prices read on 25 Dec 2026 from envirofone.com/en-gb/sell-my-console. Refresh with the console prices."
+  "safety_net_note": "Each model's `net` = what Envirofone pays: [excellent, fair]. Read 26 Dec 2026 from each model's page (envirofone.com/en-gb/sell/...) and /sell-my-console. Refresh with the console prices."
 }

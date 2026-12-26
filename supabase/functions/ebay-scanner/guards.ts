@@ -55,7 +55,7 @@ export function guard(C: Any, cat: Any, cand0: Any, details: Any): Guard {
     }
   }
   // sold without a controller: only worth it if it still works after buying one
-  const noPad = !["quest3", "steamdeck", "switch2"].includes(cat.id) && new RegExp(NOPAD).test(text) && !PAD_YES.test(title);
+  const noPad = !["quest3", "steamdeck", "switch2"].includes(cat.id) && new RegExp(`${NOPAD}|${L.NOPAD_LIST}`).test(text) && !PAD_YES.test(title);
   if (noPad && cat.needs_controller) return { cand, reject: "sold without a controller", noPad };
   if (noPad) {
     const m = cat.models.find((x: Any) => x.name === cand.model);
