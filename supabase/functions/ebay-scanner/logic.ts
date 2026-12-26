@@ -120,15 +120,18 @@ export function deadIn(details: Any): string | null {
 // some codes only work for accounts eBay picked, so they never count as profit
 const ACCOUNT_ONLY = /^(TAKE\d|DISCOVER\d|SAVER\d|PERK|STAR\d|SHOP\d|ICON\d|SAVE50|WINTER\d|FREEZE\d|WELCOME|NEW)/i;
 export type Coupon = { code: string; off: number; until: string | null };
-export function couponOf(details: Any, now = new Date()): Coupon | null {
+const bestCode = (details: Any, now: Date, want: boolean): Coupon | null => {
   let best: Coupon | null = null;
   for (const c of details?.availableCoupons ?? []) {
     const off = Number(c.discountAmount?.value ?? 0), code = String(c.redemptionCode ?? ""), until = c.constraint?.expirationDate ?? null;
-    if (!code || !(off > 0) || ACCOUNT_ONLY.test(code) || (until && Date.parse(until) < now.getTime())) continue;
+    if (!code || !(off > 0) || ACCOUNT_ONLY.test(code) !== want || (until && Date.parse(until) < now.getTime())) continue;
     if (!best || off > best.off) best = { code, off, until };
   }
   return best;
-}
+};
+export const couponOf = (details: Any, now = new Date()) => bestCode(details, now, false);
+// the other kind: worth typing in, never counted
+export const maybeCode = (details: Any, now = new Date()): string | null => { const c = couponOf(details, now) ? null : bestCode(details, now, true); return c ? `Try code **${c.code}** at checkout: £${c.off.toFixed(2)} off if your account has it. Not counted in the profit.` : null; };
 export const couponLine = (c: Coupon) => `🎟️ CODE **${c.code}** takes £${c.off.toFixed(2)} off (already taken off the price here)${c.until ? `, ends ${new Date(c.until).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : ""}. Type it in at checkout.`;
 // everything except "for parts": the old NEW|USED filter hid all refurbished stock
 export const CONDITIONS = "conditionIds:{1000|1500|1750|2000|2010|2020|2030|2500|2750|3000|4000|5000|6000}";
@@ -325,6 +328,7 @@ export function score(ctx: Ctx, cat: Any, cand0: Any, details: Any | null): Any 
     cand = { ...cand, fee: 0 };
   }
   if (cand.coupon) notes.push(couponLine(cand.coupon));
+  else { const m = maybeCode(details); if (m) notes.push(`🎟️ ${m}`); }
   let lane: string = cand.lane;
   let model: Any = cat.models.find((m: Any) => m.name === cand.model) ?? null;
   if (lane === "VAGUE") {

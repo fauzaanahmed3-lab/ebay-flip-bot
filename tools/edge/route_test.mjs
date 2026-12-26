@@ -47,6 +47,7 @@ is("no controller at all", go("xboxsx", "Xbox Series X 1TB console", 460, { text
 // discount codes
 const cps = (o) => ({ availableCoupons: [{ redemptionCode: "MERRYSAVE10", discountAmount: { value: "28.9" }, constraint: { expirationDate: "2099-12-30T23:59:59Z" }, ...o }] });
 is("reads a code", L.couponOf(cps({})), { code: "MERRYSAVE10", off: 28.9, until: "2099-12-30T23:59:59Z" });
+is("account-only code is shown as worth a try", [/TAKE3.*£9\.00 off if your account/.test(L.maybeCode({ availableCoupons: [{ redemptionCode: "TAKE3", discountAmount: { value: "9.0" } }] }) ?? ""), L.maybeCode({})], [true, null]);
 is("account-only and expired codes don't count", [L.couponOf(cps({ redemptionCode: "TAKE3" })), L.couponOf(cps({ constraint: { expirationDate: "2020-01-01T00:00:00Z" } })), L.couponOf({})], [null, null, null]);
 is("a loss is not even looked up", to("ps5", "PS5 disc console with controller", 490, { offer: 1 }), "skipped");
 // cards
