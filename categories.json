@@ -817,7 +817,7 @@
       "models": [
         {
           "name": "Series X Digital",
-          "match": "digital|^(?!.*\\b(black|dis[ck])\\b).*\\bwhite\\b(?! (controller|pad))",
+          "match": "^(?=.*\\bseries ?x\\b)(?=.*\\bdigital\\b)|^(?=.*\\bseries ?x\\b)(?!.*\\b(black|dis[ck])\\b).*\\bwhite\\b(?! (controller|pad))",
           "strong": 560,
           "typical": 495
         },
@@ -840,7 +840,7 @@
         "min_safe_profit": 30
       },
       "must_have": "\\bxbox\\b",
-      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
+      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b|\\bally\\b",
       "must_not_unless": "\\bseries ?[xs]\\b",
       "safety_net": 390
     },
@@ -928,7 +928,7 @@
       "no_offers": true,
       "needs_controller": true,
       "must_have": "\\bxbox\\b",
-      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b",
+      "must_not": "\\bxbox ?(one|360)\\b|\\boriginal (microsoft )?xbox\\b|\\bally\\b",
       "must_not_unless": "\\bseries ?[xs]\\b",
       "safety_net": 260
     },

@@ -34,6 +34,7 @@ const o = go("xboxsx", "Xbox Series X 1TB console", 505, { offer: 1 }), t = L.of
 is("offer = the most we'd pay", o.offer, Math.trunc(t));
 // right model
 is("white Series X is the digital one", go("xboxsx", "Xbox Series X 1TB Robot White console", 420).model, "Series X Digital");
+is("an Xbox Ally handheld is not a Series X", [to("xboxsx", "ASUS ROG Xbox Ally Handheld Gaming Console White Ryzen Z2 A 512GB", 400), to("xboxss", "ASUS ROG Xbox Ally Handheld White", 250)], ["skipped", "skipped"]);
 is("black Series X with white pad", go("xboxsx", "Xbox Series X 1TB black console with white controller", 470).model, "Series X (disc)");
 is("512GB Deck with a 1TB card", go("steamdeck", "Steam Deck OLED 512GB + 1TB SD card", 380).model, "Steam Deck OLED 512GB");
 is("1TB Deck", go("steamdeck", "Steam Deck OLED 1TB", 450).model, "Steam Deck OLED 1TB");
